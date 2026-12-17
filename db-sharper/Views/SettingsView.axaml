@@ -217,6 +217,23 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Performance &amp; Rendering"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <CheckBox IsChecked="{Binding UseLowMemoryRenderer, Mode=TwoWay}"
+                                          Content="Low-memory software renderer (Windows — restart required)"
+                                          FontSize="12.5"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Disables GPU/ANGLE acceleration to reduce memory usage by ~30–45 MB on Windows."
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- 2. SQL EDITOR TYPOGRAPHY -->

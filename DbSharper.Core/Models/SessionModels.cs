@@ -69,6 +69,7 @@ public sealed class AppSettings
     public bool ShowHistoryDrawer { get; set; }
     public string? ScriptsDirectory { get; set; }
     public string? DefaultBackupDirectory { get; set; }
+    public bool UseLowMemoryRenderer { get; set; }
     public CliToolsConfig CliTools { get; set; } = new();
 
     public AppSettings Normalize()

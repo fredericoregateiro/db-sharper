@@ -6,6 +6,7 @@
         xmlns:controls="using:DbSharper.Controls"
         xmlns:views="using:DbSharper.Views"
         xmlns:models="using:DbSharper.Core.Models"
+        xmlns:chrome="using:Avalonia.Controls.Chrome"
         mc:Ignorable="d" d:DesignWidth="1360" d:DesignHeight="860"
         x:Class="DbSharper.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -15,6 +16,10 @@
         Height="860"
         MinWidth="960"
         MinHeight="600"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="40"
+        WindowDecorations="Full"
+        chrome:WindowDrawnDecorations.TitleBarDecorations="None"
         Background="{DynamicResource AppBgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
 
@@ -35,19 +40,25 @@
         </Style>
     </Window.Styles>
 
-    <Grid RowDefinitions="4,Auto,*,Auto">
-        <!-- Environment Color Banner (DBDelve-inspired safety bar) -->
-        <Border Grid.Row="0" Background="{Binding EnvironmentBannerBrush}" />
-
-        <!-- Top Application Toolbar -->
-        <Border Grid.Row="1"
-                Background="{DynamicResource PanelHeaderBgBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
+    <Grid x:Name="WindowRootGrid" RowDefinitions="40,*,Auto">
+        <!-- Integrated Top Application Toolbar / Title Bar -->
+        <Border x:Name="TopToolbarChrome"
+                Grid.Row="0"
+                Classes="top-chrome-bar"
+                Classes.has-connection="{Binding HasActiveConnection}"
+                Background="{Binding TopBarBackgroundBrush}"
+                BorderBrush="{Binding TopBarBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="10,6">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                chrome:WindowDecorationProperties.ElementRole="TitleBar">
+            <Grid x:Name="TopToolbarContentGrid" ColumnDefinitions="Auto,*,Auto,Auto">
                 <!-- DBDelve-style Quick Connector Bar -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <StackPanel x:Name="LeftQuickConnectorPanel"
+                            Grid.Column="0"
+                            Orientation="Horizontal"
+                            Spacing="4"
+                            VerticalAlignment="Center"
+                            Margin="8,0,0,0"
+                            chrome:WindowDecorationProperties.ElementRole="User">
                     <!-- Sidebar Toggle -->
                     <Button Classes="quick-icon-btn"
                             Command="{Binding ToggleSidebarCommand}"
@@ -55,7 +66,7 @@
                         <Path Width="15"
                               Height="14"
                               Stretch="Uniform"
-                              Stroke="{DynamicResource TextSecondaryBrush}"
+                              Stroke="{Binding TopBarSecondaryForegroundBrush}"
                               StrokeThickness="1.5"
                               Data="M2,2 H16 A1,1 0 0 1 17,3 V13 A1,1 0 0 1 16,14 H2 A1,1 0 0 1 1,13 V3 A1,1 0 0 1 2,2 Z M6,2 V14" />
                     </Button>
@@ -63,6 +74,7 @@
                     <!-- Connection Picker -->
                     <Button x:Name="ConnectionPickerButton"
                             Classes="quick-picker-btn"
+                            Foreground="{Binding TopBarForegroundBrush}"
                             ToolTip.Tip="{Binding ActiveConnectionTitle}">
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedLeft"
@@ -217,12 +229,13 @@
                             <Path Width="14"
                                   Height="14"
                                   Stretch="Uniform"
-                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  Stroke="{Binding TopBarSecondaryForegroundBrush}"
                                   StrokeThickness="1.5"
                                   IsVisible="{Binding !HasActiveConnection}"
                                   Data="M9,4 V8 M15,4 V8 M7,8 H17 V11 C17,13.76 14.76,16 12,16 C9.24,16 7,13.76 7,11 V8 Z M12,16 V20" />
 
                             <TextBlock Text="{Binding QuickConnectionLabel}"
+                                       Foreground="{Binding TopBarForegroundBrush}"
                                        FontSize="13"
                                        FontWeight="SemiBold"
                                        MaxWidth="160"
@@ -232,7 +245,7 @@
                             <Path Width="9"
                                   Height="5"
                                   Stretch="Uniform"
-                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  Stroke="{Binding TopBarSecondaryForegroundBrush}"
                                   StrokeThickness="1.6"
                                   StrokeLineCap="Round"
                                   StrokeJoin="Round"
@@ -244,8 +257,8 @@
                     <!-- Breadcrumb Slash -->
                     <TextBlock Text="/"
                                FontSize="14"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               Opacity="0.55"
+                               Foreground="{Binding TopBarSecondaryForegroundBrush}"
+                               Opacity="0.65"
                                IsVisible="{Binding HasActiveConnection}"
                                VerticalAlignment="Center"
                                Margin="1,0" />
@@ -253,6 +266,7 @@
                     <!-- Database Picker -->
                     <Button x:Name="DatabasePickerButton"
                             Classes="quick-picker-btn"
+                            Foreground="{Binding TopBarForegroundBrush}"
                             IsVisible="{Binding HasActiveConnection}"
                             IsEnabled="{Binding !IsSwitchingDatabase}"
                             ToolTip.Tip="Switch active database">
@@ -323,6 +337,7 @@
 
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock Text="{Binding QuickDatabaseLabel}"
+                                       Foreground="{Binding TopBarForegroundBrush}"
                                        FontSize="13"
                                        FontWeight="SemiBold"
                                        Classes.db-prompt="{Binding IsDatabasePromptState}"
@@ -332,7 +347,7 @@
                             <Path Width="9"
                                   Height="5"
                                   Stretch="Uniform"
-                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  Stroke="{Binding TopBarSecondaryForegroundBrush}"
                                   StrokeThickness="1.6"
                                   StrokeLineCap="Round"
                                   StrokeJoin="Round"
@@ -350,7 +365,7 @@
                         <Path Width="14"
                               Height="14"
                               Stretch="Uniform"
-                              Stroke="{DynamicResource TextSecondaryBrush}"
+                              Stroke="{Binding TopBarSecondaryForegroundBrush}"
                               StrokeThickness="1.6"
                               StrokeLineCap="Round"
                               StrokeJoin="Round"
@@ -455,7 +470,7 @@
                             <Path Width="8"
                                   Height="4.5"
                                   Stretch="Uniform"
-                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  Stroke="{Binding TopBarSecondaryForegroundBrush}"
                                   StrokeThickness="1.5"
                                   StrokeLineCap="Round"
                                   StrokeJoin="Round"
@@ -465,7 +480,9 @@
                     </Button>
 
                     <!-- Environment Badge -->
-                    <Border Background="{Binding EnvironmentBannerBrush}"
+                    <Border Background="#38000000"
+                            BorderBrush="#40FFFFFF"
+                            BorderThickness="1"
                             CornerRadius="4"
                             Padding="6,2"
                             Margin="4,0,0,0"
@@ -478,16 +495,29 @@
                     </Border>
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <Button Classes="primary-btn"
+                <!-- Dedicated Title Bar Drag Region -->
+                <Border Grid.Column="1"
+                        Background="Transparent"
+                        MinWidth="24"
+                        chrome:WindowDecorationProperties.ElementRole="TitleBar" />
+
+                <!-- Right Toolbar Actions -->
+                <StackPanel x:Name="RightToolbarActionsPanel"
+                            Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="5"
+                            VerticalAlignment="Center"
+                            Margin="0,0,6,0"
+                            chrome:WindowDecorationProperties.ElementRole="User">
+                    <Button Classes="chrome-primary-btn"
                             Content="+ Connection"
                             Command="{Binding NewConnectionCommand}" />
-                    <Button Classes="toolbar-btn"
+                    <Button Classes="chrome-action-btn"
                             Content="Demo DB"
                             Command="{Binding CreateDemoDatabaseCommand}"
                             ToolTip.Tip="Create a sample SQLite e-commerce database to test queries, joins, plans, and inline editing" />
                     <Button x:Name="BackupCopyToolbarButton"
-                            Classes="toolbar-btn"
+                            Classes="chrome-action-btn"
                             Content="Backup / Copy ▾"
                             ToolTip.Tip="Backup, restore, or copy databases between servers">
                         <Button.Flyout>
@@ -517,27 +547,98 @@
                             </Flyout>
                         </Button.Flyout>
                     </Button>
-                    <Button Classes="toolbar-btn"
+                    <Button Classes="chrome-action-btn"
                             Content="+ Tab"
                             Command="{Binding AddNewTabCommand}" />
-                    <Button Classes="toolbar-btn"
+                    <Button Classes="chrome-action-btn"
+                            Classes.active="{Binding ShowHistoryDrawer}"
                             Content="History"
                             Command="{Binding ToggleHistoryDrawerCommand}" />
-                    <ComboBox ItemsSource="{Binding ThemeNames}"
+                    <ComboBox Classes="chrome-theme-combo"
+                              ItemsSource="{Binding ThemeNames}"
                               SelectedItem="{Binding SelectedThemeName}"
-                              MinWidth="125"
+                              MinWidth="112"
+                              Height="26"
+                              VerticalAlignment="Center"
                               ToolTip.Tip="Color Theme" />
-                    <Button Classes="toolbar-btn"
+                    <Button Classes="quick-icon-btn"
                             Classes.active="{Binding IsSettingsOpen}"
-                            Content="Settings"
                             Command="{Binding ToggleSettingsCommand}"
-                            ToolTip.Tip="Settings (Ctrl+,)" />
+                            ToolTip.Tip="Settings (Ctrl+,)">
+                        <Path Width="15"
+                              Height="15"
+                              Stretch="Uniform"
+                              Stroke="{Binding TopBarSecondaryForegroundBrush}"
+                              StrokeThickness="1.5"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round"
+                              Data="M12,15.5 A3.5,3.5 0 1 1 12,8.5 A3.5,3.5 0 1 1 12,15.5 Z M19.4,15 A1.65,1.65 0 0 0 19.73,16.82 L19.79,16.88 A2,2 0 1 1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0 0 15.08,19.32 A1.65,1.65 0 0 0 14,20.83 V21 A2,2 0 1 1 10,21 V20.91 A1.65,1.65 0 0 0 8.92,19.4 A1.65,1.65 0 0 0 7.1,19.73 L7.04,19.79 A2,2 0 1 1 4.21,16.96 L4.27,16.9 A1.65,1.65 0 0 0 4.6,15.08 A1.65,1.65 0 0 0 3.09,14 H3 A2,2 0 1 1 3,10 H3.09 A1.65,1.65 0 0 0 4.6,8.92 A1.65,1.65 0 0 0 4.27,7.1 L4.21,7.04 A2,2 0 1 1 7.04,4.21 L7.1,4.27 A1.65,1.65 0 0 0 8.92,4.6 H9 A1.65,1.65 0 0 0 10,3.09 V3 A2,2 0 1 1 14,3 V3.09 A1.65,1.65 0 0 0 15.08,4.6 A1.65,1.65 0 0 0 16.9,4.27 L16.96,4.21 A2,2 0 1 1 19.79,7.04 L19.73,7.1 A1.65,1.65 0 0 0 19.4,8.92 V9 A1.65,1.65 0 0 0 20.91,10 H21 A2,2 0 1 1 21,14 H20.91 A1.65,1.65 0 0 0 19.4,15 Z" />
+                    </Button>
+                </StackPanel>
+
+                <!-- Native-Style Window Caption Buttons -->
+                <StackPanel x:Name="WindowCaptionButtons"
+                            Grid.Column="3"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Stretch">
+                    <Button Classes="caption-btn"
+                            Width="44"
+                            chrome:WindowDecorationProperties.ElementRole="MinimizeButton"
+                            Click="OnMinimizeWindowClick"
+                            ToolTip.Tip="Minimize">
+                        <Path Width="10"
+                              Height="10"
+                              Stretch="None"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Stroke="{Binding TopBarForegroundBrush}"
+                              StrokeThickness="1.1"
+                              Data="M0,5 H10" />
+                    </Button>
+                    <Button x:Name="MaximizeRestoreButton"
+                            Classes="caption-btn"
+                            Width="44"
+                            chrome:WindowDecorationProperties.ElementRole="MaximizeButton"
+                            Click="OnMaximizeRestoreWindowClick"
+                            ToolTip.Tip="Maximize">
+                        <Panel Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path x:Name="MaximizeGlyph"
+                                  Width="10"
+                                  Height="10"
+                                  Stretch="None"
+                                  Stroke="{Binding TopBarForegroundBrush}"
+                                  StrokeThickness="1.1"
+                                  Data="M0.5,0.5 H9.5 V9.5 H0.5 Z" />
+                            <Path x:Name="RestoreGlyph"
+                                  Width="10"
+                                  Height="10"
+                                  Stretch="None"
+                                  Stroke="{Binding TopBarForegroundBrush}"
+                                  StrokeThickness="1.1"
+                                  IsVisible="False"
+                                  Data="M2.5,2.5 V0.5 H9.5 V7.5 H7.5 M0.5,2.5 H7.5 V9.5 H0.5 Z" />
+                        </Panel>
+                    </Button>
+                    <Button Classes="caption-btn caption-close-btn"
+                            Width="46"
+                            chrome:WindowDecorationProperties.ElementRole="CloseButton"
+                            Click="OnCloseWindowClick"
+                            ToolTip.Tip="Close">
+                        <Path Width="10"
+                              Height="10"
+                              Stretch="None"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Stroke="{Binding TopBarForegroundBrush}"
+                              StrokeThickness="1.2"
+                              Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" />
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- Main Body -->
-        <Grid x:Name="MainBodyGrid" Grid.Row="2" ColumnDefinitions="280,4,*,Auto" IsVisible="{Binding !IsSettingsOpen}">
+        <Grid x:Name="MainBodyGrid" Grid.Row="1" ColumnDefinitions="280,4,*,Auto" IsVisible="{Binding !IsSettingsOpen}">
             <!-- Left Sidebar: Connections + Schema Explorer -->
             <Border x:Name="LeftSidebarBorder"
                     Grid.Column="0"
@@ -569,22 +670,21 @@
                                  Background="Transparent"
                                  BorderThickness="0"
                                  DoubleTapped="OnConnectionDoubleTapped">
+                            <ListBox.ContextMenu>
+                                <ContextMenu Opening="OnConnectionsContextMenuOpening">
+                                    <MenuItem Header="Connect" Click="OnConnectMenuClick" />
+                                    <MenuItem Header="Edit" Click="OnEditConnectionMenuClick" />
+                                    <Separator />
+                                    <MenuItem Header="Backup Database..." Click="OnConnectionBackupMenuClick" />
+                                    <MenuItem Header="Restore Backup..." Click="OnConnectionRestoreMenuClick" />
+                                    <MenuItem Header="Copy Database..." Click="OnConnectionCopyMenuClick" />
+                                    <Separator />
+                                    <MenuItem Header="Delete" Click="OnDeleteConnectionMenuClick" />
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ConnectionItemViewModel">
                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="2,2">
-                                        <Grid.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Connect" Click="OnConnectMenuClick" />
-                                                <MenuItem Header="Edit" Click="OnEditConnectionMenuClick" />
-                                                <Separator />
-                                                <MenuItem Header="Backup Database..." Click="OnConnectionBackupMenuClick" />
-                                                <MenuItem Header="Restore Backup..." Click="OnConnectionRestoreMenuClick" />
-                                                <MenuItem Header="Copy Database..." Click="OnConnectionCopyMenuClick" />
-                                                <Separator />
-                                                <MenuItem Header="Delete" Click="OnDeleteConnectionMenuClick" />
-                                            </ContextMenu>
-                                        </Grid.ContextMenu>
-
                                         <Border Grid.Column="0"
                                                 Width="8"
                                                 Height="8"
@@ -647,20 +747,25 @@
                                   ItemsSource="{Binding SchemaTree}"
                                   Background="Transparent"
                                   DoubleTapped="OnSchemaTreeDoubleTapped">
+                            <TreeView.Styles>
+                                <Style Selector="TreeViewItem" x:DataType="vm:SchemaTreeNodeViewModel">
+                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                </Style>
+                            </TreeView.Styles>
+                            <TreeView.ContextMenu>
+                                <ContextMenu Opening="OnSchemaTreeContextMenuOpening">
+                                    <MenuItem x:Name="SchemaConnectDatabaseMenuItem" Header="Connect to Database" Click="OnConnectDatabaseMenuClick" />
+                                    <MenuItem x:Name="SchemaBackupDatabaseMenuItem" Header="Backup Database..." Click="OnSchemaBackupDatabaseMenuClick" />
+                                    <MenuItem x:Name="SchemaCopyDatabaseMenuItem" Header="Copy Database..." Click="OnSchemaCopyDatabaseMenuClick" />
+                                    <Separator />
+                                    <MenuItem x:Name="SchemaBrowseTableMenuItem" Header="Browse Table Data" Click="OnBrowseTableMenuClick" />
+                                    <MenuItem x:Name="SchemaSelectTop100MenuItem" Header="New SELECT TOP 100" Click="OnSelectTop100MenuClick" />
+                                </ContextMenu>
+                            </TreeView.ContextMenu>
                             <TreeView.ItemTemplate>
                                 <TreeDataTemplate x:DataType="vm:SchemaTreeNodeViewModel"
                                                   ItemsSource="{Binding Children}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <StackPanel.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Connect to Database" Click="OnConnectDatabaseMenuClick" />
-                                                <MenuItem Header="Backup Database..." Click="OnSchemaBackupDatabaseMenuClick" />
-                                                <MenuItem Header="Copy Database..." Click="OnSchemaCopyDatabaseMenuClick" />
-                                                <Separator />
-                                                <MenuItem Header="Browse Table Data" Click="OnBrowseTableMenuClick" />
-                                                <MenuItem Header="New SELECT TOP 100" Click="OnSelectTop100MenuClick" />
-                                            </ContextMenu>
-                                        </StackPanel.ContextMenu>
                                         <TextBlock Text="{Binding IconGlyph}" FontSize="12" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Title}" FontSize="12.5" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Subtitle}"
@@ -1003,15 +1108,9 @@
                                                                     GridFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ResultGridFontSize}"
                                                                     CsvExportOptions="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CsvExportOptions}" />
 
-                                    <controls:JsonResultViewer Grid.Row="1"
-                                                               x:Name="JsonResultViewer"
-                                                               IsVisible="{Binding IsJsonResultView}"
-                                                               JsonText="{Binding JsonResultText}"
-                                                               HasResult="{Binding HasJsonResult}"
-                                                               IsGenerating="{Binding IsGeneratingJson}"
-                                                               WordWrap="{Binding JsonWordWrap}"
-                                                               ViewerFontFamily="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).JsonEditorFontFamily}"
-                                                               ViewerFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).JsonEditorFontSize}" />
+                                    <ContentControl Grid.Row="1"
+                                                    x:Name="JsonViewerHost"
+                                                    IsVisible="{Binding IsJsonResultView}" />
                                 </Grid>
                             </TabItem>
 
@@ -1123,12 +1222,12 @@
         </Grid>
 
         <!-- Settings Page Overlay -->
-        <views:SettingsView Grid.Row="2"
-                            DataContext="{Binding Settings}"
-                            IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsSettingsOpen}" />
+        <ContentControl x:Name="SettingsHost"
+                        Grid.Row="1"
+                        IsVisible="{Binding IsSettingsOpen}" />
 
         <!-- Bottom Status Bar -->
-        <Border Grid.Row="3"
+        <Border Grid.Row="2"
                 Background="{DynamicResource PanelHeaderBgBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"

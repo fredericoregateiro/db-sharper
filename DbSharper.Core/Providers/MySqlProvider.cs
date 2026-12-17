@@ -23,6 +23,7 @@ public sealed class MySqlProvider(DatabaseEngine engine = DatabaseEngine.MySql) 
             Password = password ?? string.Empty,
             SslMode = profile.UseSsl ? MySqlSslMode.Required : MySqlSslMode.Preferred,
             AllowPublicKeyRetrieval = true,
+            Pooling = false,
             ConnectionTimeout = 15,
             DefaultCommandTimeout = 60
         };
@@ -103,6 +104,7 @@ internal sealed class MySqlSession : IDatabaseSession
 {
     private MySqlConnection _connection;
     private readonly string? _password;
+    private readonly TableMetadataCache _metadataCache = new();
 
     public ConnectionProfile Profile { get; }
     public string CurrentDatabase { get; private set; }
@@ -170,10 +172,12 @@ internal sealed class MySqlSession : IDatabaseSession
         }
 
         CurrentDatabase = !string.IsNullOrWhiteSpace(_connection.Database) ? _connection.Database : target;
+        _metadataCache.Clear();
     }
 
     public async Task<DatabaseSchema> LoadSchemaAsync(CancellationToken ct = default)
     {
+        _metadataCache.Clear();
         if (string.IsNullOrWhiteSpace(CurrentDatabase))
         {
             return new DatabaseSchema
@@ -333,11 +337,13 @@ internal sealed class MySqlSession : IDatabaseSession
         if (schemaGroups.Count == 0)
             schemaGroups[CurrentDatabase] = new SchemaGroup { Name = CurrentDatabase };
 
-        return new DatabaseSchema
+        var schema = new DatabaseSchema
         {
             DatabaseName = CurrentDatabase,
             Schemas = schemaGroups.Values.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList()
         };
+        _metadataCache.PopulateFromSchema(schema);
+        return schema;
     }
 
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)
@@ -356,6 +362,11 @@ internal sealed class MySqlSession : IDatabaseSession
             && !string.Equals(_connection.Database, CurrentDatabase, StringComparison.OrdinalIgnoreCase))
         {
             CurrentDatabase = _connection.Database;
+            _metadataCache.Clear();
+        }
+        else if (result.IsSuccess && SqlSafetyAnalyzer.Classify(sql) == SqlDangerLevel.Destructive)
+        {
+            _metadataCache.Clear();
         }
 
         return result;
@@ -421,6 +432,9 @@ internal sealed class MySqlSession : IDatabaseSession
             };
         }
 
+        if (_metadataCache.TryGet(effectiveSchema, table, out var cached) && cached is not null)
+            return cached.ToEditableMetadata(analysis);
+
         try
         {
             string? canonicalSchema = null;
@@ -457,13 +471,14 @@ internal sealed class MySqlSession : IDatabaseSession
 
             if (!string.Equals(tableType, "BASE TABLE", StringComparison.OrdinalIgnoreCase))
             {
-                return new EditableTableMetadata
+                var viewMeta = new CachedTableMeta
                 {
-                    SourceSchema = canonicalSchema,
-                    SourceTable = canonicalTable,
-                    Analysis = analysis,
-                    ReadOnlyReason = $"View '{canonicalTable}' cannot be edited directly."
+                    CanonicalSchema = canonicalSchema,
+                    CanonicalTable = canonicalTable,
+                    IsView = true
                 };
+                _metadataCache.Set(effectiveSchema, table, viewMeta);
+                return viewMeta.ToEditableMetadata(analysis);
             }
 
             var tableCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -492,14 +507,16 @@ internal sealed class MySqlSession : IDatabaseSession
                 }
             }
 
-            return new EditableTableMetadata
+            var cachedMeta = new CachedTableMeta
             {
-                SourceSchema = canonicalSchema,
-                SourceTable = canonicalTable,
+                CanonicalSchema = canonicalSchema,
+                CanonicalTable = canonicalTable,
+                IsView = false,
                 TableColumnNames = tableCols,
-                PrimaryKeyColumnNames = pkNames,
-                Analysis = analysis
+                PrimaryKeyColumnNames = pkNames
             };
+            _metadataCache.Set(effectiveSchema, table, cachedMeta);
+            return cachedMeta.ToEditableMetadata(analysis);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -527,6 +544,7 @@ internal sealed class MySqlSession : IDatabaseSession
                     totalAffected += affected;
             }
             await tx.CommitAsync(ct).ConfigureAwait(false);
+            _metadataCache.Clear();
             return totalAffected;
         }
         catch

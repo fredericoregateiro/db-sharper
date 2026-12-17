@@ -150,10 +150,14 @@ public partial class ThemeOptionViewModel : ObservableObject
     }
 }
 
-public partial class SettingsViewModel : ObservableObject
+public partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly MainWindowViewModel _main;
     private bool _isSyncingCsvOptions;
+    private bool _fontsLoaded;
+    private bool _cliToolsDetected;
+    private bool _isDetectingCliTools;
+    private IReadOnlyList<string> _availableFontFamilies = [];
 
     private static readonly QueryResult SampleCsvPreviewResult = new()
     {
@@ -247,8 +251,18 @@ public partial class SettingsViewModel : ObservableObject
     public ObservableCollection<ThemeOptionViewModel> Themes { get; } = [];
     public ObservableCollection<ConnectionItemViewModel> FilteredConnections { get; } = [];
 
-    public IReadOnlyList<string> AvailableFontFamilies { get; }
+    public IReadOnlyList<string> AvailableFontFamilies => _availableFontFamilies;
     public IReadOnlyList<string> RecommendedFonts => FontHelper.RecommendedFonts;
+
+    public bool UseLowMemoryRenderer
+    {
+        get => _main.UseLowMemoryRenderer;
+        set
+        {
+            if (_main.UseLowMemoryRenderer != value)
+                _main.UseLowMemoryRenderer = value;
+        }
+    }
 
     public double MinFontSize => AppSettings.MinFontSize;
     public double MaxFontSize => AppSettings.MaxFontSize;
@@ -442,10 +456,7 @@ public partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(MainWindowViewModel main)
     {
         _main = main;
-        AvailableFontFamilies = FontHelper.GetAvailableFontNames(
-            _main.EditorFontFamilyName,
-            _main.JsonEditorFontFamilyName,
-            _main.ResultGridFontFamilyName);
+        _availableFontFamilies = BuildInitialFontList();
 
         foreach (var palette in ThemeManager.Palettes)
         {
@@ -462,6 +473,12 @@ public partial class SettingsViewModel : ObservableObject
         InitializeCliTools();
     }
 
+    public void Dispose()
+    {
+        _main.PropertyChanged -= OnMainPropertyChanged;
+        _main.Connections.CollectionChanged -= OnMainConnectionsChanged;
+    }
+
     partial void OnSelectedCategoryChanged(SettingsCategory value)
     {
         OnPropertyChanged(nameof(IsAppearanceSelected));
@@ -472,6 +489,11 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsScriptsSelected));
         OnPropertyChanged(nameof(IsBackupToolsSelected));
         OnPropertyChanged(nameof(IsConnectionsSelected));
+
+        if (value is SettingsCategory.Editor or SettingsCategory.JsonEditor or SettingsCategory.ResultsGrid)
+            EnsureSystemFontsLoaded();
+        else if (value == SettingsCategory.BackupTools && !_cliToolsDetected)
+            _ = RefreshCliToolStatusesAsync();
     }
 
     partial void OnScriptsDirectoryStatusMessageChanged(string value) =>
@@ -555,7 +577,7 @@ public partial class SettingsViewModel : ObservableObject
     private void SelectConnections() => SelectedCategory = SettingsCategory.Connections;
 
     [RelayCommand]
-    private void RedetectCliTools() => RefreshCliToolStatuses();
+    private Task RedetectCliToolsAsync() => RefreshCliToolStatusesAsync();
 
     [RelayCommand]
     private async Task ChooseBackupDirectoryAsync()
@@ -591,6 +613,7 @@ public partial class SettingsViewModel : ObservableObject
     private void ResetAppearanceDefaults()
     {
         _main.SelectedThemeName = AppSettings.DefaultThemeName;
+        _main.UseLowMemoryRenderer = false;
     }
 
     [RelayCommand]
@@ -801,6 +824,9 @@ public partial class SettingsViewModel : ObservableObject
             case nameof(MainWindowViewModel.SelectedThemeName):
                 SyncSelectedTheme();
                 break;
+            case nameof(MainWindowViewModel.UseLowMemoryRenderer):
+                OnPropertyChanged(nameof(UseLowMemoryRenderer));
+                break;
             case nameof(MainWindowViewModel.EditorFontFamilyName):
                 OnPropertyChanged(nameof(EditorFontFamilyName));
                 OnPropertyChanged(nameof(EditorPreviewFontFamily));
@@ -958,6 +984,36 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowNoFilterMatches));
     }
 
+    private IReadOnlyList<string> BuildInitialFontList()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(_main.EditorFontFamilyName))
+            names.Add(_main.EditorFontFamilyName.Trim());
+        if (!string.IsNullOrWhiteSpace(_main.JsonEditorFontFamilyName))
+            names.Add(_main.JsonEditorFontFamilyName.Trim());
+        if (!string.IsNullOrWhiteSpace(_main.ResultGridFontFamilyName))
+            names.Add(_main.ResultGridFontFamilyName.Trim());
+        foreach (var f in RecommendedFonts)
+            names.Add(f);
+        return names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private void EnsureSystemFontsLoaded()
+    {
+        if (_fontsLoaded)
+            return;
+
+        _fontsLoaded = true;
+        _availableFontFamilies = FontHelper.GetAvailableFontNames(
+            _main.EditorFontFamilyName,
+            _main.JsonEditorFontFamilyName,
+            _main.ResultGridFontFamilyName);
+        OnPropertyChanged(nameof(AvailableFontFamilies));
+        OnPropertyChanged(nameof(EditorFontFamilyName));
+        OnPropertyChanged(nameof(JsonEditorFontFamilyName));
+        OnPropertyChanged(nameof(ResultGridFontFamilyName));
+    }
+
     private void InitializeCliTools()
     {
         CliToolsList.Clear();
@@ -970,19 +1026,36 @@ public partial class SettingsViewModel : ObservableObject
             CliToolLocator.MySqlClientKey
         ];
 
+        var cfg = _main.CliTools;
         foreach (var key in keys)
         {
-            CliToolsList.Add(new CliToolEntryViewModel(
+            var entry = new CliToolEntryViewModel(
                 key,
                 CliToolLocator.GetDisplayName(key),
                 OnCliToolPathUpdated,
                 async displayName => _main.PickExecutablePathAsync is null
                     ? null
-                    : await _main.PickExecutablePathAsync($"Select {displayName}", null)));
-        }
+                    : await _main.PickExecutablePathAsync($"Select {displayName}", null));
 
-        RefreshCliToolStatuses();
+            entry.StatusBadge = "Checking...";
+            entry.ResolvedPathText = "Detecting when Backup & CLI Tools is opened";
+            var custom = GetCustomCliPath(cfg, key);
+            if (!string.IsNullOrWhiteSpace(custom))
+                entry.UpdateStatus(new CliToolStatus(key, entry.DisplayName, false, custom, null, IsCustomPath: true), custom);
+
+            CliToolsList.Add(entry);
+        }
     }
+
+    private static string? GetCustomCliPath(CliToolsConfig cfg, string toolKey) => toolKey switch
+    {
+        CliToolLocator.PgDumpKey => cfg.PgDumpPath,
+        CliToolLocator.PgRestoreKey => cfg.PgRestorePath,
+        CliToolLocator.PsqlKey => cfg.PsqlPath,
+        CliToolLocator.MySqlDumpKey => cfg.MySqlDumpPath,
+        CliToolLocator.MySqlClientKey => cfg.MySqlClientPath,
+        _ => null
+    };
 
     private void OnCliToolPathUpdated(string toolKey, string? customPath)
     {
@@ -997,29 +1070,33 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         _main.UpdateCliTools(updated);
-        RefreshCliToolStatuses();
+        _ = RefreshCliToolStatusesAsync();
     }
 
-    private void RefreshCliToolStatuses()
+    private async Task RefreshCliToolStatusesAsync()
     {
-        var cfg = _main.CliTools;
-        var statuses = CliToolLocator.DetectAll(cfg);
-        foreach (var entry in CliToolsList)
-        {
-            var status = statuses.FirstOrDefault(s => s.ToolKey == entry.ToolKey);
-            if (status is null)
-                continue;
+        if (_isDetectingCliTools)
+            return;
 
-            string? custom = entry.ToolKey switch
+        _isDetectingCliTools = true;
+        try
+        {
+            var cfg = _main.CliTools.Clone();
+            var statuses = await Task.Run(() => CliToolLocator.DetectAll(cfg));
+            _cliToolsDetected = true;
+
+            foreach (var entry in CliToolsList)
             {
-                CliToolLocator.PgDumpKey => cfg.PgDumpPath,
-                CliToolLocator.PgRestoreKey => cfg.PgRestorePath,
-                CliToolLocator.PsqlKey => cfg.PsqlPath,
-                CliToolLocator.MySqlDumpKey => cfg.MySqlDumpPath,
-                CliToolLocator.MySqlClientKey => cfg.MySqlClientPath,
-                _ => null
-            };
-            entry.UpdateStatus(status, custom);
+                var status = statuses.FirstOrDefault(s => s.ToolKey == entry.ToolKey);
+                if (status is null)
+                    continue;
+
+                entry.UpdateStatus(status, GetCustomCliPath(cfg, entry.ToolKey));
+            }
+        }
+        finally
+        {
+            _isDetectingCliTools = false;
         }
     }
 }

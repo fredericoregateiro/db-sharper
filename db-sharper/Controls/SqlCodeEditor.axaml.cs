@@ -68,6 +68,7 @@ public partial class SqlCodeEditor : UserControl
     private readonly SqlRunGutterMargin _runGutterMargin;
     private CompletionWindow? _completionWindow;
     private bool _isSyncingText;
+    private bool _isThemeSubscribed;
 
     public string SqlText
     {
@@ -162,16 +163,29 @@ public partial class SqlCodeEditor : UserControl
         Editor.TextArea.SelectionChanged += OnSelectionChanged;
         Editor.TextArea.TextEntered += OnTextEntered;
         Editor.TextArea.KeyDown += OnTextAreaKeyDown;
-
-        ThemeManager.ThemeChanged += OnThemeChanged;
     }
 
     public void FocusEditor() => Editor.Focus();
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!_isThemeSubscribed)
+        {
+            ThemeManager.ThemeChanged += OnThemeChanged;
+            _isThemeSubscribed = true;
+        }
+        ApplyTheme(ThemeManager.CurrentPalette);
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        ThemeManager.ThemeChanged -= OnThemeChanged;
+        if (_isThemeSubscribed)
+        {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+            _isThemeSubscribed = false;
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

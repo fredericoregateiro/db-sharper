@@ -66,4 +66,38 @@ public sealed class MariaDbSupportTests
 
         Assert.Equal(["app_db", "solria_web"], withMissingCurrent);
     }
+
+    [Fact]
+    public void BuildConnectionString_DisablesPoolingByDefaultAndAllowsAdditionalParametersOverride()
+    {
+        var pgProfile = new ConnectionProfile
+        {
+            Engine = DatabaseEngine.PostgreSql,
+            Host = "localhost",
+            Port = 5432,
+            Database = "app",
+            Username = "user"
+        };
+        var pgDefault = PostgresProvider.BuildConnectionString(pgProfile, "pw");
+        Assert.Contains("Pooling=False", pgDefault, StringComparison.OrdinalIgnoreCase);
+
+        pgProfile.AdditionalParameters = "Pooling=true";
+        var pgOverride = PostgresProvider.BuildConnectionString(pgProfile, "pw");
+        Assert.EndsWith("Pooling=true", pgOverride, StringComparison.OrdinalIgnoreCase);
+
+        var myProfile = new ConnectionProfile
+        {
+            Engine = DatabaseEngine.MySql,
+            Host = "localhost",
+            Port = 3306,
+            Database = "app",
+            Username = "user"
+        };
+        var myDefault = MySqlProvider.BuildConnectionString(myProfile, "pw");
+        Assert.Contains("Pooling=False", myDefault, StringComparison.OrdinalIgnoreCase);
+
+        myProfile.AdditionalParameters = "Pooling=true";
+        var myOverride = MySqlProvider.BuildConnectionString(myProfile, "pw");
+        Assert.EndsWith("Pooling=true", myOverride, StringComparison.OrdinalIgnoreCase);
+    }
 }

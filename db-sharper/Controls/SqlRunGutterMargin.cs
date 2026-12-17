@@ -31,6 +31,9 @@ public sealed class SqlRunGutterMargin : AbstractMargin
     private IBrush _hoverBgBrush = Brushes.Transparent;
     private IBrush _pressedBgBrush = Brushes.Transparent;
     private IBrush _disabledBrush = Brushes.Gray;
+    private StreamGeometry? _cachedTriangle;
+    private double _cachedIconWidth;
+    private double _cachedIconHeight;
 
     public SqlRunGutterMargin(ThemePalette palette)
     {
@@ -164,21 +167,41 @@ public sealed class SqlRunGutterMargin : AbstractMargin
 
             double iconHeight = Math.Clamp(lineHeight * 0.48, 7.5, 11.5);
             double iconWidth = iconHeight * 0.85;
-
-            var triangle = new StreamGeometry();
-            using (var ctx = triangle.Open())
-            {
-                ctx.BeginFigure(new Point(cx - iconWidth * 0.42, cy - iconHeight * 0.5), isFilled: true);
-                ctx.LineTo(new Point(cx + iconWidth * 0.58, cy));
-                ctx.LineTo(new Point(cx - iconWidth * 0.42, cy + iconHeight * 0.5));
-                ctx.EndFigure(isClosed: true);
-            }
+            var triangle = GetOrCreateTriangle(iconWidth, iconHeight);
 
             var iconBrush = _isRunning
                 ? _disabledBrush
                 : (isHovered || isPressed ? _accentBrush : _normalBrush);
-            context.DrawGeometry(iconBrush, null, triangle);
+
+            using (context.PushTransform(Matrix.CreateTranslation(cx, cy)))
+            {
+                context.DrawGeometry(iconBrush, null, triangle);
+            }
         }
+    }
+
+    private StreamGeometry GetOrCreateTriangle(double iconWidth, double iconHeight)
+    {
+        if (_cachedTriangle is not null
+            && Math.Abs(_cachedIconWidth - iconWidth) < 0.01
+            && Math.Abs(_cachedIconHeight - iconHeight) < 0.01)
+        {
+            return _cachedTriangle;
+        }
+
+        var triangle = new StreamGeometry();
+        using (var ctx = triangle.Open())
+        {
+            ctx.BeginFigure(new Point(-iconWidth * 0.42, -iconHeight * 0.5), isFilled: true);
+            ctx.LineTo(new Point(iconWidth * 0.58, 0));
+            ctx.LineTo(new Point(-iconWidth * 0.42, iconHeight * 0.5));
+            ctx.EndFigure(isClosed: true);
+        }
+
+        _cachedTriangle = triangle;
+        _cachedIconWidth = iconWidth;
+        _cachedIconHeight = iconHeight;
+        return triangle;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

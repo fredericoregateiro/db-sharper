@@ -14,13 +14,14 @@ public partial class QueryTabViewModel(
     string title,
     string initialSql = "",
     string? id = null,
-    string? relativeFilePath = null) : ObservableObject
+    string? relativeFilePath = null) : ObservableObject, IDisposable
 {
     private readonly MainWindowViewModel _host = host;
     private CancellationTokenSource? _cts;
     private int _nextTempInsertId = -1;
     private bool _isJsonDirty = true;
     private int _jsonGenerationVersion;
+    private bool _disposed;
     private const int AsyncJsonRowThreshold = 1000;
 
     public string Id { get; } = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id;
@@ -236,7 +237,16 @@ public partial class QueryTabViewModel(
         OnPropertyChanged(nameof(IsTableResultView));
         OnPropertyChanged(nameof(IsJsonResultView));
         if (value == ResultViewMode.Json)
+        {
             RefreshJsonViewIfNeeded();
+        }
+        else
+        {
+            _jsonGenerationVersion++;
+            IsGeneratingJson = false;
+            JsonResultText = string.Empty;
+            _isJsonDirty = true;
+        }
     }
 
     partial void OnJsonResultTextChanged(string value) => OnPropertyChanged(nameof(CanCopyJson));
@@ -566,8 +576,7 @@ public partial class QueryTabViewModel(
         if (session is null || string.IsNullOrWhiteSpace(BrowseTable))
             return;
 
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var cts = ResetCts();
         IsRunning = true;
         ClearStaging();
         StatusSummary = $"Loading {BrowseTable}...";
@@ -582,7 +591,7 @@ public partial class QueryTabViewModel(
                 SortColumn,
                 SortDescending,
                 WhereFilter,
-                _cts.Token);
+                cts.Token);
 
             SqlText = res.ExecutedSql;
             Result = res;
@@ -653,8 +662,7 @@ public partial class QueryTabViewModel(
             }
         }
 
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var cts = ResetCts();
         IsRunning = true;
         IsBrowsingTable = false;
         SortColumn = null;
@@ -671,8 +679,8 @@ public partial class QueryTabViewModel(
 
             foreach (var stmt in statements)
             {
-                _cts.Token.ThrowIfCancellationRequested();
-                var res = await session.ExecuteQueryAsync(stmt, RowLimit, _cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                var res = await session.ExecuteQueryAsync(stmt, RowLimit, cts.Token);
                 lastResult = res;
 
                 _host.RecordHistory(stmt, res);
@@ -764,14 +772,13 @@ public partial class QueryTabViewModel(
             }
         }
 
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var cts = ResetCts();
         IsRunning = true;
         StatusSummary = analyze ? "Running EXPLAIN ANALYZE..." : "Running EXPLAIN...";
 
         try
         {
-            var plan = await session.ExplainAsync(sql, analyze, _cts.Token);
+            var plan = await session.ExplainAsync(sql, analyze, cts.Token);
             PlanResult = plan;
             PlanRawText = plan.RawPlanText;
             PlanNodes.Clear();
@@ -997,6 +1004,43 @@ public partial class QueryTabViewModel(
         }
 
         return snapshot;
+    }
+
+    private CancellationTokenSource ResetCts()
+    {
+        if (_cts is not null)
+        {
+            _cts.Cancel();
+            _cts.Dispose();
+        }
+        _cts = new CancellationTokenSource();
+        return _cts;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        _jsonGenerationVersion++;
+        if (_cts is not null)
+        {
+            _cts.Cancel();
+            _cts.Dispose();
+            _cts = null;
+        }
+
+        IsGeneratingJson = false;
+        Result = null;
+        PlanResult = null;
+        JsonResultText = string.Empty;
+        PlanRawText = string.Empty;
+        MessagesText = string.Empty;
+        PlanNodes.Clear();
+        PendingCellEdits.Clear();
+        PendingRowInserts.Clear();
+        PendingRowDeletes.Clear();
     }
 
     private void AppendMessage(string msg)

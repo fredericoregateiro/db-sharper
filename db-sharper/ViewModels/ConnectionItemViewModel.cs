@@ -6,6 +6,8 @@ namespace DbSharper.ViewModels;
 
 public partial class ConnectionItemViewModel(ConnectionProfile profile) : ObservableObject
 {
+    private IBrush? _accentBrush;
+
     public ConnectionProfile Profile { get; } = profile;
 
     [ObservableProperty]
@@ -58,13 +60,14 @@ public partial class ConnectionItemViewModel(ConnectionProfile profile) : Observ
         _ => "Safe"
     };
 
-    public IBrush AccentBrush => new SolidColorBrush(Color.Parse(Profile.GetAccentHex()));
+    public IBrush AccentBrush => _accentBrush ??= new SolidColorBrush(Color.Parse(Profile.GetAccentHex()));
 
     partial void OnIsConnectedChanged(bool value) => OnPropertyChanged(nameof(ConnectButtonText));
     partial void OnIsTestingChanged(bool value) => OnPropertyChanged(nameof(TestButtonText));
 
     public void NotifyMetadataChanged()
     {
+        _accentBrush = null;
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(EngineBadge));
         OnPropertyChanged(nameof(Endpoint));

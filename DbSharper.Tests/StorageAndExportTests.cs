@@ -111,6 +111,12 @@ public sealed class StorageAndExportTests : IDisposable
         Assert.Equal(14.0, loaded.ResultGridFontSize);
         Assert.Equal(250, loaded.DefaultRowLimit);
         Assert.True(loaded.ShowHistoryDrawer);
+        Assert.False(loaded.UseLowMemoryRenderer);
+
+        saved.UseLowMemoryRenderer = true;
+        storage.SaveSettings(saved);
+        var reloaded = storage.LoadSettings();
+        Assert.True(reloaded.UseLowMemoryRenderer);
     }
 
     [Fact]

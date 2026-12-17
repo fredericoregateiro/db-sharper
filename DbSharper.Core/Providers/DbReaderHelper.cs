@@ -15,6 +15,99 @@ internal sealed class EditableTableMetadata
     public string? ReadOnlyReason { get; init; }
 }
 
+internal sealed class CachedTableMeta
+{
+    public required string CanonicalSchema { get; init; }
+    public required string CanonicalTable { get; init; }
+    public bool IsView { get; init; }
+    public IReadOnlySet<string>? TableColumnNames { get; init; }
+    public IReadOnlySet<string>? PrimaryKeyColumnNames { get; init; }
+
+    public EditableTableMetadata ToEditableMetadata(EditableTargetAnalysis? analysis)
+    {
+        if (IsView)
+        {
+            return new EditableTableMetadata
+            {
+                SourceSchema = CanonicalSchema,
+                SourceTable = CanonicalTable,
+                Analysis = analysis,
+                ReadOnlyReason = $"View '{CanonicalTable}' cannot be edited directly."
+            };
+        }
+
+        return new EditableTableMetadata
+        {
+            SourceSchema = CanonicalSchema,
+            SourceTable = CanonicalTable,
+            TableColumnNames = TableColumnNames,
+            PrimaryKeyColumnNames = PrimaryKeyColumnNames,
+            Analysis = analysis
+        };
+    }
+}
+
+internal sealed class TableMetadataCache
+{
+    private readonly Dictionary<(string Schema, string Table), CachedTableMeta> _entries = new(SchemaTableKeyComparer.Instance);
+
+    public bool TryGet(string schema, string table, out CachedTableMeta? meta) =>
+        _entries.TryGetValue((schema, table), out meta);
+
+    public void Set(string schema, string table, CachedTableMeta meta)
+    {
+        _entries[(schema, table)] = meta;
+        _entries[(meta.CanonicalSchema, meta.CanonicalTable)] = meta;
+    }
+
+    public void PopulateFromSchema(DatabaseSchema schema)
+    {
+        _entries.Clear();
+        foreach (var group in schema.Schemas)
+        {
+            foreach (var tbl in group.Tables)
+            {
+                var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var pks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in tbl.Columns)
+                {
+                    cols.Add(c.Name);
+                    if (c.IsPrimaryKey)
+                        pks.Add(c.Name);
+                }
+
+                _entries[(group.Name, tbl.Name)] = new CachedTableMeta
+                {
+                    CanonicalSchema = group.Name,
+                    CanonicalTable = tbl.Name,
+                    IsView = tbl.IsView,
+                    TableColumnNames = cols,
+                    PrimaryKeyColumnNames = pks
+                };
+            }
+        }
+    }
+
+    public void Clear() => _entries.Clear();
+
+    private sealed class SchemaTableKeyComparer : IEqualityComparer<(string Schema, string Table)>
+    {
+        public static readonly SchemaTableKeyComparer Instance = new();
+
+        public bool Equals((string Schema, string Table) x, (string Schema, string Table) y) =>
+            string.Equals(x.Schema, y.Schema, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Table, y.Table, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Schema, string Table) obj)
+        {
+            var h = new HashCode();
+            h.Add(obj.Schema, StringComparer.OrdinalIgnoreCase);
+            h.Add(obj.Table, StringComparer.OrdinalIgnoreCase);
+            return h.ToHashCode();
+        }
+    }
+}
+
 internal static class DbReaderHelper
 {
     public static Task<QueryResult> ReadResultAsync(
@@ -153,7 +246,7 @@ internal static class DbReaderHelper
                     var row = new object?[fieldCount];
                     for (int i = 0; i < fieldCount; i++)
                     {
-                        var val = await reader.IsDBNullAsync(i, ct).ConfigureAwait(false)
+                        var val = reader.IsDBNull(i)
                             ? null
                             : reader.GetValue(i);
                         row[i] = val;

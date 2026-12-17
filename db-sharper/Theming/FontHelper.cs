@@ -6,7 +6,7 @@ namespace DbSharper.Theming;
 public static class FontHelper
 {
     public const string EditorFallbackStack = "Cascadia Code, Consolas, JetBrains Mono, monospace";
-    public const string GridFallbackStack = "Cascadia Code, Consolas, Inter, monospace";
+    public const string GridFallbackStack = "Cascadia Code, Consolas, Segoe UI, monospace";
 
     public static IReadOnlyList<string> RecommendedFonts { get; } =
     [
@@ -15,7 +15,7 @@ public static class FontHelper
         "JetBrains Mono",
         "Fira Code",
         "Courier New",
-        "Inter"
+        "Segoe UI"
     ];
 
     public static IReadOnlyList<string> GetAvailableFontNames(params string?[] ensureIncluded)

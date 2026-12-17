@@ -169,4 +169,42 @@ public sealed class SqliteProviderTests : IDisposable
         Assert.False(noPk.IsEditable);
         Assert.Contains("no primary key", noPk.ReadOnlyReason, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task MetadataCache_PrepopulatesFromSchemaAndInvalidatesOnDdl()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        // Pre-populate metadata cache from LoadSchemaAsync
+        await session.LoadSchemaAsync();
+
+        var page1 = await session.BrowseTableAsync("main", "categories", limit: 10, offset: 0);
+        Assert.True(page1.IsSuccess);
+        Assert.True(page1.IsEditable);
+
+        var page2 = await session.BrowseTableAsync("main", "categories", limit: 10, offset: 0);
+        Assert.True(page2.IsSuccess);
+        Assert.True(page2.IsEditable);
+
+        // Create a new table via ExecuteQueryAsync (destructive DDL should invalidate cache)
+        var createRes = await session.ExecuteQueryAsync("CREATE TABLE cache_test (id INTEGER PRIMARY KEY, label TEXT);");
+        Assert.True(createRes.IsSuccess);
+
+        await session.ExecuteQueryAsync("INSERT INTO cache_test (id, label) VALUES (1, 'a');");
+
+        var initialSelect = await session.ExecuteQueryAsync("SELECT id, label FROM cache_test;");
+        Assert.True(initialSelect.IsSuccess);
+        Assert.True(initialSelect.IsEditable);
+
+        // Alter table to add a column and verify cache invalidates cleanly
+        var alterRes = await session.ExecuteQueryAsync("ALTER TABLE cache_test ADD COLUMN extra TEXT;");
+        Assert.True(alterRes.IsSuccess);
+
+        var afterAlter = await session.ExecuteQueryAsync("SELECT id, label, extra FROM cache_test;");
+        Assert.True(afterAlter.IsSuccess);
+        Assert.True(afterAlter.IsEditable);
+        Assert.False(afterAlter.Columns[2].IsReadOnly);
+    }
 }

@@ -1,0 +1,41 @@
+{
+    "GeneralSettings": {
+        "NetProjectPath": "db-sharper.csproj",
+        "PackageName": {
+            "$type": "msbuild",
+            "property": "AssemblyName"
+        },
+        "AssemblyName": {
+            "$type": "msbuild",
+            "property": "AssemblyName"
+        },
+        "ApplicationName": "DbSharper",
+        "Version": "1.0.1",
+        "Icon": "Assets/app-icon.png"
+    },
+    "LinuxSettings": {
+        "CreateBinSymlink": "True"
+    },
+    "Win32Settings": {
+        "InstallerIcon": "Assets/app-icon.png",
+        "InstallerRequiresAdmin": "False",
+        "IncludeUninstaller": "True",
+        "SigningType": "WindowsCertificateStore",
+        "SigningTimestampServer": "http://ts.ssl.com",
+        "StoreCertificateName": "SolRIA Ideal Software Solutions LDA",
+        "UseLocalMachineCertificateStore": "False",
+        "AutoDetectMatchingCertificate": "False"
+    },
+    "MacOsSettings": {
+        "CreateBundle": true,
+        "BundleIdentifier": "com.CompanyName.DbSharper",
+        "SigningCredentialsType": "AdHoc"
+    },
+    "PublishSettings": {
+        "ExtraBuildProperties": {
+            "Configuration": "Release",
+            "PublishAot": "True",
+            "SelfContained": "True"
+        }
+    }
+}

@@ -49,6 +49,7 @@ public sealed class SqliteProvider : IDatabaseProvider
 internal sealed class SqliteSession : IDatabaseSession
 {
     private readonly SqliteConnection _connection;
+    private readonly TableMetadataCache _metadataCache = new();
 
     public ConnectionProfile Profile { get; }
     public DatabaseEngine EffectiveEngine => DatabaseEngine.Sqlite;
@@ -74,6 +75,7 @@ internal sealed class SqliteSession : IDatabaseSession
 
     public async Task<DatabaseSchema> LoadSchemaAsync(CancellationToken ct = default)
     {
+        _metadataCache.Clear();
         var tables = new List<TableInfo>();
 
         await using (var cmd = _connection.CreateCommand())
@@ -184,7 +186,7 @@ internal sealed class SqliteSession : IDatabaseSession
             }
         }
 
-        return new DatabaseSchema
+        var schema = new DatabaseSchema
         {
             DatabaseName = Path.GetFileName(Profile.FilePath),
             Schemas =
@@ -196,6 +198,8 @@ internal sealed class SqliteSession : IDatabaseSession
                 }
             ]
         };
+        _metadataCache.PopulateFromSchema(schema);
+        return schema;
     }
 
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)
@@ -207,7 +211,10 @@ internal sealed class SqliteSession : IDatabaseSession
 
         await using var cmd = _connection.CreateCommand();
         cmd.CommandText = sql;
-        return await DbReaderHelper.ReadResultAsync(cmd, sql, maxRows, ct, metadata).ConfigureAwait(false);
+        var result = await DbReaderHelper.ReadResultAsync(cmd, sql, maxRows, ct, metadata).ConfigureAwait(false);
+        if (result.IsSuccess && SqlSafetyAnalyzer.Classify(sql) == SqlDangerLevel.Destructive)
+            _metadataCache.Clear();
+        return result;
     }
 
     public async Task<QueryResult> BrowseTableAsync(
@@ -264,6 +271,9 @@ internal sealed class SqliteSession : IDatabaseSession
         CancellationToken ct)
     {
         var effectiveSchema = string.IsNullOrWhiteSpace(schema) ? "main" : schema;
+        if (_metadataCache.TryGet(effectiveSchema, table, out var cached) && cached is not null)
+            return cached.ToEditableMetadata(analysis);
+
         try
         {
             string? objectType = null;
@@ -298,13 +308,14 @@ internal sealed class SqliteSession : IDatabaseSession
 
             if (string.Equals(objectType, "view", StringComparison.OrdinalIgnoreCase))
             {
-                return new EditableTableMetadata
+                var viewMeta = new CachedTableMeta
                 {
-                    SourceSchema = effectiveSchema,
-                    SourceTable = canonicalName,
-                    Analysis = analysis,
-                    ReadOnlyReason = $"View '{canonicalName}' cannot be edited directly."
+                    CanonicalSchema = effectiveSchema,
+                    CanonicalTable = canonicalName,
+                    IsView = true
                 };
+                _metadataCache.Set(effectiveSchema, table, viewMeta);
+                return viewMeta.ToEditableMetadata(analysis);
             }
 
             var tableCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -324,14 +335,16 @@ internal sealed class SqliteSession : IDatabaseSession
                 }
             }
 
-            return new EditableTableMetadata
+            var cachedMeta = new CachedTableMeta
             {
-                SourceSchema = effectiveSchema,
-                SourceTable = canonicalName,
+                CanonicalSchema = effectiveSchema,
+                CanonicalTable = canonicalName,
+                IsView = false,
                 TableColumnNames = tableCols,
-                PrimaryKeyColumnNames = pkNames,
-                Analysis = analysis
+                PrimaryKeyColumnNames = pkNames
             };
+            _metadataCache.Set(effectiveSchema, table, cachedMeta);
+            return cachedMeta.ToEditableMetadata(analysis);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -359,6 +372,7 @@ internal sealed class SqliteSession : IDatabaseSession
                     totalAffected += affected;
             }
             await tx.CommitAsync(ct).ConfigureAwait(false);
+            _metadataCache.Clear();
             return totalAffected;
         }
         catch

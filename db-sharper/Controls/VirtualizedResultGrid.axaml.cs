@@ -141,6 +141,23 @@ public partial class VirtualizedResultGrid : UserControl
     private bool _isBeginningEdit;
     private bool _editorFocused;
     private ScrollViewer? _verticalScrollViewer;
+    private bool _isThemeSubscribed;
+
+    internal double TotalContentWidth { get; private set; }
+    internal IBrush SurfaceBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush AltRowBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush SelectedBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush DirtyBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush InsertedBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush DeletedBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush HeaderBgBrush { get; private set; } = Brushes.Transparent;
+    internal IBrush TextPrimaryBrush { get; private set; } = Brushes.White;
+    internal IBrush TextSecondaryBrush { get; private set; } = Brushes.Gray;
+    internal IBrush NumberBrush { get; private set; } = Brushes.Gold;
+    internal IBrush NullBrush { get; private set; } = Brushes.Gray;
+    internal IPen BorderPen { get; private set; } = new Pen(Brushes.Gray, 1);
+    internal IPen AccentPen { get; private set; } = new Pen(Brushes.CornflowerBlue, 1.5);
+    internal IPen StrikePen { get; private set; } = new Pen(Brushes.Gray, 1);
 
     public event EventHandler<CellEditCommittedEventArgs>? CellEditCommitted;
     public event EventHandler<ResultRowItem>? ToggleDeleteRowRequested;
@@ -162,17 +179,79 @@ public partial class VirtualizedResultGrid : UserControl
                 CommitInlineEdit(advanceToNextRow: false);
         };
         KeyDown += OnGridKeyDown;
-        HorizontalScroller.ScrollChanged += (_, _) =>
+        HorizontalScroller.ScrollChanged += (_, e) =>
         {
             if (InlineEditorHost.IsVisible && !_isBeginningEdit)
                 CancelInlineEdit();
+
+            if (Math.Abs(e.OffsetDelta.X) > 0.01 || Math.Abs(e.ViewportDelta.X) > 0.01)
+                RedrawRows();
         };
-        ThemeManager.ThemeChanged += _ =>
-        {
-            RebuildHeaders();
-            RedrawRows();
-        };
+        RefreshThemeBrushes(ThemeManager.CurrentPalette);
         BuildContextMenu();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!_isThemeSubscribed)
+        {
+            ThemeManager.ThemeChanged += OnThemeChanged;
+            _isThemeSubscribed = true;
+        }
+        RefreshThemeBrushes(ThemeManager.CurrentPalette);
+        RebuildHeaders();
+        RedrawRows();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (_isThemeSubscribed)
+        {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+            _isThemeSubscribed = false;
+        }
+    }
+
+    private void OnThemeChanged(ThemePalette palette)
+    {
+        RefreshThemeBrushes(palette);
+        RebuildHeaders();
+        RedrawRows();
+    }
+
+    private void RefreshThemeBrushes(ThemePalette palette)
+    {
+        SurfaceBrush = new SolidColorBrush(palette.SurfaceBg);
+        AltRowBrush = new SolidColorBrush(palette.GridAltRowBg);
+        SelectedBrush = new SolidColorBrush(palette.GridSelectedBg);
+        DirtyBrush = new SolidColorBrush(palette.GridDirtyBg);
+        InsertedBrush = new SolidColorBrush(palette.GridInsertedBg);
+        DeletedBrush = new SolidColorBrush(palette.GridDeletedBg);
+        HeaderBgBrush = new SolidColorBrush(palette.GridHeaderBg);
+        TextPrimaryBrush = new SolidColorBrush(palette.TextPrimary);
+        TextSecondaryBrush = new SolidColorBrush(palette.TextSecondary);
+        NumberBrush = new SolidColorBrush(palette.SqlNumber);
+        NullBrush = new SolidColorBrush(palette.GridNullFg);
+        BorderPen = new Pen(new SolidColorBrush(palette.BorderSubtle), 1);
+        AccentPen = new Pen(new SolidColorBrush(palette.Accent), 1.5);
+        StrikePen = new Pen(TextSecondaryBrush, 1);
+    }
+
+    internal void GetHorizontalViewport(out double left, out double right)
+    {
+        double viewportWidth = HorizontalScroller.Viewport.Width;
+        if (viewportWidth <= 0)
+        {
+            left = 0;
+            right = double.MaxValue;
+            return;
+        }
+
+        double offsetX = HorizontalScroller.Offset.X;
+        left = Math.Max(0, offsetX - 60);
+        right = offsetX + viewportWidth + 60;
     }
 
     private void AttachVerticalScrollViewer()
@@ -571,7 +650,11 @@ public partial class VirtualizedResultGrid : UserControl
 
     private void UpdateTotalContentWidth()
     {
-        double total = EffectiveRowNumberColumnWidth + Columns.Sum(c => c.Width);
+        double total = EffectiveRowNumberColumnWidth;
+        for (int i = 0; i < Columns.Count; i++)
+            total += Columns[i].Width;
+
+        TotalContentWidth = total;
         HeaderPanel.Width = total;
         RowsListBox.Width = total;
     }
@@ -1242,8 +1325,7 @@ public sealed class ResultRowControl : Control
         if (item is null)
             return new Size(0, VirtualizedResultGrid.RowHeight);
 
-        double width = item.Owner.EffectiveRowNumberColumnWidth + item.Owner.Columns.Sum(c => c.Width);
-        return new Size(width, item.Owner.EffectiveRowHeight);
+        return new Size(item.Owner.TotalContentWidth, item.Owner.EffectiveRowHeight);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -1290,10 +1372,9 @@ public sealed class ResultRowControl : Control
             return;
 
         var grid = item.Owner;
-        var palette = ThemeManager.CurrentPalette;
         double h = Bounds.Height > 0 ? Bounds.Height : grid.EffectiveRowHeight;
         double rowNumWidth = grid.EffectiveRowNumberColumnWidth;
-        double totalW = rowNumWidth + grid.Columns.Sum(c => c.Width);
+        double totalW = grid.TotalContentWidth;
         double fontSize = Math.Clamp(grid.GridFontSize, AppSettings.MinFontSize, AppSettings.MaxFontSize);
         double rowNumFontSize = Math.Max(9, fontSize - 1);
 
@@ -1301,37 +1382,48 @@ public sealed class ResultRowControl : Control
         bool isDeleted = grid.IsRowDeleted(item);
 
         // Row background
-        Color rowBgColor = item.IsInserted
-            ? palette.GridInsertedBg
+        IBrush rowBgBrush = item.IsInserted
+            ? grid.InsertedBrush
             : isDeleted
-                ? palette.GridDeletedBg
+                ? grid.DeletedBrush
                 : isRowSelected
-                    ? palette.GridSelectedBg
-                    : (item.DisplayRowIndex % 2 == 1 ? palette.GridAltRowBg : palette.SurfaceBg);
+                    ? grid.SelectedBrush
+                    : (item.DisplayRowIndex % 2 == 1 ? grid.AltRowBrush : grid.SurfaceBrush);
 
-        context.FillRectangle(new SolidColorBrush(rowBgColor), new Rect(0, 0, totalW, h));
+        context.FillRectangle(rowBgBrush, new Rect(0, 0, totalW, h));
 
-        var borderPen = new Pen(new SolidColorBrush(palette.BorderSubtle), 1);
-        var textPrimaryBrush = new SolidColorBrush(palette.TextPrimary);
-        var textSecondaryBrush = new SolidColorBrush(palette.TextSecondary);
-        var numberBrush = new SolidColorBrush(palette.SqlNumber);
-        var nullBrush = new SolidColorBrush(palette.GridNullFg);
-        var dirtyBrush = new SolidColorBrush(palette.GridDirtyBg);
-        var accentPen = new Pen(new SolidColorBrush(palette.Accent), 1.5);
+        var borderPen = grid.BorderPen;
+        var textPrimaryBrush = grid.TextPrimaryBrush;
+        var textSecondaryBrush = grid.TextSecondaryBrush;
+        var numberBrush = grid.NumberBrush;
+        var nullBrush = grid.NullBrush;
+        var dirtyBrush = grid.DirtyBrush;
+        var accentPen = grid.AccentPen;
+        var strikePen = grid.StrikePen;
 
         // Row number cell
-        context.FillRectangle(new SolidColorBrush(palette.GridHeaderBg), new Rect(0, 0, rowNumWidth, h));
+        context.FillRectangle(grid.HeaderBgBrush, new Rect(0, 0, rowNumWidth, h));
         var rowLabel = item.IsInserted ? "+" : (item.DisplayRowIndex + 1).ToString(CultureInfo.InvariantCulture);
         var rowNumText = new FormattedText(rowLabel, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, grid.CellTypeface, rowNumFontSize, textSecondaryBrush);
         double numX = Math.Max(4, (rowNumWidth - rowNumText.Width) / 2);
         context.DrawText(rowNumText, new Point(numX, (h - rowNumText.Height) / 2));
         context.DrawLine(borderPen, new Point(rowNumWidth, 0), new Point(rowNumWidth, h));
 
-        // Data cells
+        grid.GetHorizontalViewport(out double viewLeft, out double viewRight);
+
+        // Data cells (with horizontal viewport culling)
         double x = rowNumWidth;
         for (int c = 0; c < grid.Columns.Count; c++)
         {
             double colW = grid.Columns[c].Width;
+            if (x + colW < viewLeft)
+            {
+                x += colW;
+                continue;
+            }
+            if (x > viewRight)
+                break;
+
             bool isNumericCol = grid.Columns[c].IsNumeric;
             var cellRect = new Rect(x, 0, colW, h);
 
@@ -1345,7 +1437,8 @@ public sealed class ResultRowControl : Control
             var display = isNull ? "NULL" : DataExporter.FormatCellDisplay(val);
             if (display.Length > 200)
                 display = display[..200] + "…";
-            display = display.Replace('\r', ' ').Replace('\n', ' ');
+            if (display.IndexOfAny(['\r', '\n']) >= 0)
+                display = display.Replace('\r', ' ').Replace('\n', ' ');
 
             var cellBrush = isNull
                 ? nullBrush
@@ -1372,7 +1465,7 @@ public sealed class ResultRowControl : Control
             context.DrawText(ft, new Point(textX, textY));
 
             if (isDeleted)
-                context.DrawLine(new Pen(textSecondaryBrush, 1), new Point(x + 6, h / 2), new Point(x + colW - 6, h / 2));
+                context.DrawLine(strikePen, new Point(x + 6, h / 2), new Point(x + colW - 6, h / 2));
 
             x += colW;
             context.DrawLine(borderPen, new Point(x, 0), new Point(x, h));

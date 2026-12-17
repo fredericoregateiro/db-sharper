@@ -1,10 +1,13 @@
 ﻿using Avalonia;
+using DbSharper.Core.Storage;
 using System;
 
 namespace DbSharper;
 
 class Program
 {
+    private const long MaxSkiaGpuCacheBytes = 16L * 1024 * 1024;
+
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
@@ -14,11 +17,40 @@ class Program
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        bool useLowMemoryRenderer = false;
+        try
+        {
+            useLowMemoryRenderer = new AppStorageService().LoadSettings().UseLowMemoryRenderer;
+        }
+        catch
+        {
+            // Fall back to default GPU rendering if settings cannot be read at startup.
+        }
+
+        var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(new SkiaOptions
+            {
+                MaxGpuResourceSizeBytes = MaxSkiaGpuCacheBytes
+            });
+
+        if (OperatingSystem.IsWindows())
+        {
+            builder = builder.With(new Win32PlatformOptions
+            {
+                RenderingMode = useLowMemoryRenderer
+                    ? [Win32RenderingMode.Software]
+                    : [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software]
+            });
+        }
+
 #if DEBUG
+        builder = builder
             .WithDeveloperTools()
-#endif
-            .WithInterFont()
             .LogToTrace();
+#endif
+
+        return builder;
+    }
 }

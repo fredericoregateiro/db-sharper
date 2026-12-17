@@ -84,6 +84,7 @@ public partial class JsonResultViewer : UserControl
 
         _highlighter = new JsonSyntaxHighlighter(ThemeManager.CurrentPalette);
         Editor.TextArea.TextView.LineTransformers.Add(_highlighter);
+        Editor.Document.UndoStack.SizeLimit = 0;
         Editor.Options.HighlightCurrentLine = true;
         Editor.Options.IndentationSize = 2;
 

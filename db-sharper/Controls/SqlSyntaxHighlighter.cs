@@ -32,6 +32,12 @@ public sealed class SqlSyntaxHighlighter : DocumentColorizingTransformer
         "NOW", "CURRENT_TIMESTAMP", "CURRENT_DATE", "DATE", "DATETIME", "STRFTIME", "JSON_EXTRACT"
     ];
 
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> KeywordLookup =
+        Keywords.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> FunctionLookup =
+        Functions.GetAlternateLookup<ReadOnlySpan<char>>();
+
     private IBrush _keywordBrush;
     private IBrush _functionBrush;
     private IBrush _stringBrush;
@@ -39,6 +45,8 @@ public sealed class SqlSyntaxHighlighter : DocumentColorizingTransformer
     private IBrush _commentBrush;
     private IBrush _identifierBrush;
     private IBrush _operatorBrush;
+    private FontFamily? _cachedBaseFamily;
+    private Typeface? _cachedKeywordTypeface;
 
     public SqlSyntaxHighlighter(ThemePalette palette)
     {
@@ -188,16 +196,22 @@ public sealed class SqlSyntaxHighlighter : DocumentColorizingTransformer
                 while (i < len && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
                     i++;
 
-                var word = text[start..i];
-                if (Keywords.Contains(word))
+                var wordSpan = text.AsSpan(start, i - start);
+                if (KeywordLookup.Contains(wordSpan))
                 {
                     ChangeLinePart(lineStart + start, lineStart + i, el =>
                     {
                         el.TextRunProperties.SetForegroundBrush(_keywordBrush);
-                        el.TextRunProperties.SetTypeface(new Typeface(el.TextRunProperties.Typeface.FontFamily, FontStyle.Normal, FontWeight.SemiBold));
+                        var family = el.TextRunProperties.Typeface.FontFamily;
+                        if (_cachedKeywordTypeface is null || !Equals(_cachedBaseFamily, family))
+                        {
+                            _cachedBaseFamily = family;
+                            _cachedKeywordTypeface = new Typeface(family, FontStyle.Normal, FontWeight.SemiBold);
+                        }
+                        el.TextRunProperties.SetTypeface(_cachedKeywordTypeface.Value);
                     });
                 }
-                else if (Functions.Contains(word))
+                else if (FunctionLookup.Contains(wordSpan))
                 {
                     ChangeLinePart(lineStart + start, lineStart + i, el =>
                     {

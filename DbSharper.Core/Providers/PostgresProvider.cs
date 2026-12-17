@@ -24,6 +24,7 @@ public sealed class PostgresProvider : IDatabaseProvider
             Username = profile.Username,
             Password = password ?? string.Empty,
             SslMode = profile.UseSsl ? SslMode.Require : SslMode.Prefer,
+            Pooling = false,
             Timeout = 15,
             CommandTimeout = 60
         };
@@ -55,6 +56,8 @@ internal sealed class PostgresSession : IDatabaseSession
 {
     private NpgsqlConnection _connection;
     private readonly string? _password;
+    private readonly TableMetadataCache _metadataCache = new();
+    private string? _cachedCurrentSchema;
 
     public ConnectionProfile Profile { get; }
     public DatabaseEngine EffectiveEngine => DatabaseEngine.PostgreSql;
@@ -104,11 +107,15 @@ internal sealed class PostgresSession : IDatabaseSession
         var oldConn = _connection;
         _connection = newConn;
         CurrentDatabase = !string.IsNullOrWhiteSpace(newConn.Database) ? newConn.Database : target;
+        _metadataCache.Clear();
+        _cachedCurrentSchema = null;
         await oldConn.DisposeAsync().ConfigureAwait(false);
     }
 
     public async Task<DatabaseSchema> LoadSchemaAsync(CancellationToken ct = default)
     {
+        _metadataCache.Clear();
+        _cachedCurrentSchema = null;
         var schemaGroups = new Dictionary<string, SchemaGroup>(StringComparer.OrdinalIgnoreCase);
         var tableLookup = new Dictionary<(string Schema, string Table), TableInfo>();
 
@@ -282,11 +289,13 @@ internal sealed class PostgresSession : IDatabaseSession
             }
         }
 
-        return new DatabaseSchema
+        var schema = new DatabaseSchema
         {
             DatabaseName = CurrentDatabase,
             Schemas = schemaGroups.Values.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList()
         };
+        _metadataCache.PopulateFromSchema(schema);
+        return schema;
     }
 
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)
@@ -298,7 +307,13 @@ internal sealed class PostgresSession : IDatabaseSession
 
         await using var cmd = _connection.CreateCommand();
         cmd.CommandText = sql;
-        return await DbReaderHelper.ReadResultAsync(cmd, sql, maxRows, ct, metadata).ConfigureAwait(false);
+        var result = await DbReaderHelper.ReadResultAsync(cmd, sql, maxRows, ct, metadata).ConfigureAwait(false);
+        if (result.IsSuccess && SqlSafetyAnalyzer.Classify(sql) == SqlDangerLevel.Destructive)
+        {
+            _metadataCache.Clear();
+            _cachedCurrentSchema = null;
+        }
+        return result;
     }
 
     public async Task<QueryResult> BrowseTableAsync(
@@ -354,13 +369,24 @@ internal sealed class PostgresSession : IDatabaseSession
             var effectiveSchema = schema;
             if (string.IsNullOrWhiteSpace(effectiveSchema))
             {
-                await using var schemaCmd = _connection.CreateCommand();
-                schemaCmd.CommandText = "SELECT current_schema();";
-                var scalar = await schemaCmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-                effectiveSchema = scalar as string;
-                if (string.IsNullOrWhiteSpace(effectiveSchema))
-                    effectiveSchema = "public";
+                if (!string.IsNullOrWhiteSpace(_cachedCurrentSchema))
+                {
+                    effectiveSchema = _cachedCurrentSchema;
+                }
+                else
+                {
+                    await using var schemaCmd = _connection.CreateCommand();
+                    schemaCmd.CommandText = "SELECT current_schema();";
+                    var scalar = await schemaCmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                    effectiveSchema = scalar as string;
+                    if (string.IsNullOrWhiteSpace(effectiveSchema))
+                        effectiveSchema = "public";
+                    _cachedCurrentSchema = effectiveSchema;
+                }
             }
+
+            if (_metadataCache.TryGet(effectiveSchema, table, out var cached) && cached is not null)
+                return cached.ToEditableMetadata(analysis);
 
             string? canonicalSchema = null;
             string? canonicalTable = null;
@@ -398,13 +424,14 @@ internal sealed class PostgresSession : IDatabaseSession
 
             if (!string.Equals(tableType, "BASE TABLE", StringComparison.OrdinalIgnoreCase))
             {
-                return new EditableTableMetadata
+                var viewMeta = new CachedTableMeta
                 {
-                    SourceSchema = canonicalSchema,
-                    SourceTable = canonicalTable,
-                    Analysis = analysis,
-                    ReadOnlyReason = $"View '{canonicalTable}' cannot be edited directly."
+                    CanonicalSchema = canonicalSchema,
+                    CanonicalTable = canonicalTable,
+                    IsView = true
                 };
+                _metadataCache.Set(effectiveSchema, table, viewMeta);
+                return viewMeta.ToEditableMetadata(analysis);
             }
 
             var tableCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -443,14 +470,16 @@ internal sealed class PostgresSession : IDatabaseSession
                     pkNames.Add(r.GetString(0));
             }
 
-            return new EditableTableMetadata
+            var cachedMeta = new CachedTableMeta
             {
-                SourceSchema = canonicalSchema,
-                SourceTable = canonicalTable,
+                CanonicalSchema = canonicalSchema,
+                CanonicalTable = canonicalTable,
+                IsView = false,
                 TableColumnNames = tableCols,
-                PrimaryKeyColumnNames = pkNames,
-                Analysis = analysis
+                PrimaryKeyColumnNames = pkNames
             };
+            _metadataCache.Set(effectiveSchema, table, cachedMeta);
+            return cachedMeta.ToEditableMetadata(analysis);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -478,6 +507,7 @@ internal sealed class PostgresSession : IDatabaseSession
                     totalAffected += affected;
             }
             await tx.CommitAsync(ct).ConfigureAwait(false);
+            _metadataCache.Clear();
             return totalAffected;
         }
         catch

@@ -166,6 +166,9 @@
         <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
+    <Style Selector="Button.quick-icon-btn.active">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
 
     <Style Selector="Button.quick-picker-btn">
         <Setter Property="Padding" Value="8,4" />
@@ -230,5 +233,157 @@
     </Style>
     <Style Selector="Button.flyout-item-btn:pointerover /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+
+    <!-- Integrated Title Bar Chrome Controls -->
+    <Style Selector="Button.chrome-action-btn">
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceBgBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.chrome-action-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+    <Style Selector="Button.chrome-action-btn.active">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+
+    <Style Selector="Button.chrome-primary-btn">
+        <Setter Property="Padding" Value="9,0" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector="ComboBox.chrome-theme-combo">
+        <Setter Property="Height" Value="26" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="8,0,6,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ComboBox.chrome-theme-combo ComboBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="Button.caption-btn">
+        <Setter Property="Height" Value="40" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.caption-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#18888888" />
+    </Style>
+    <Style Selector="Button.caption-btn:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="#28888888" />
+    </Style>
+    <Style Selector="Button.caption-close-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#C42B1C" />
+    </Style>
+    <Style Selector="Button.caption-close-btn:pointerover Path">
+        <Setter Property="Stroke" Value="White" />
+    </Style>
+    <Style Selector="Button.caption-close-btn:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="#A62216" />
+    </Style>
+
+    <!-- Active Connection Colored Title Bar Overrides -->
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-icon-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#24FFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-icon-btn.active">
+        <Setter Property="Background" Value="#2EFFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-picker-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#24FFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.chrome-action-btn">
+        <Setter Property="Background" Value="#1EFFFFFF" />
+        <Setter Property="BorderBrush" Value="#38FFFFFF" />
+        <Setter Property="Foreground" Value="#F8FAFC" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.chrome-action-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#32FFFFFF" />
+        <Setter Property="BorderBrush" Value="#52FFFFFF" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.chrome-action-btn.active">
+        <Setter Property="Background" Value="#3CFFFFFF" />
+        <Setter Property="BorderBrush" Value="#88FFFFFF" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.chrome-primary-btn">
+        <Setter Property="Background" Value="#2EFFFFFF" />
+        <Setter Property="BorderBrush" Value="#58FFFFFF" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.chrome-primary-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#42FFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection ComboBox.chrome-theme-combo">
+        <Setter Property="Background" Value="#1EFFFFFF" />
+        <Setter Property="BorderBrush" Value="#38FFFFFF" />
+        <Setter Property="Foreground" Value="#F8FAFC" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection ComboBox.chrome-theme-combo:pointerover /template/ Border#Background">
+        <Setter Property="Background" Value="#30FFFFFF" />
+        <Setter Property="BorderBrush" Value="#52FFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.caption-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#24FFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.caption-btn:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="#36FFFFFF" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.caption-close-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#C42B1C" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection TextBlock.db-prompt">
+        <Setter Property="Foreground" Value="#E2FFFFFF" />
+        <Setter Property="FontStyle" Value="Italic" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-mode-btn.mode-readonly">
+        <Setter Property="Background" Value="#B80F2942" />
+        <Setter Property="BorderBrush" Value="#9960A5FA" />
+        <Setter Property="Foreground" Value="#93C5FD" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-mode-btn.mode-readonly:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#D4163A5E" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-mode-btn.mode-readwrite">
+        <Setter Property="Background" Value="#B82B1E08" />
+        <Setter Property="BorderBrush" Value="#99F59E0B" />
+        <Setter Property="Foreground" Value="#FDE047" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-mode-btn.mode-readwrite:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#D43E2C0B" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-mode-btn.mode-full">
+        <Setter Property="Background" Value="#B8330B0E" />
+        <Setter Property="BorderBrush" Value="#99F87171" />
+        <Setter Property="Foreground" Value="#FCA5A5" />
+    </Style>
+    <Style Selector="Border.top-chrome-bar.has-connection Button.quick-mode-btn.mode-full:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#D44C1116" />
     </Style>
 </Styles>

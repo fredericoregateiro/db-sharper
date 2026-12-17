@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -27,11 +28,26 @@ public partial class MainWindowViewModel : ObservableObject
     private CancellationTokenSource? _autoSaveCts;
     private const int AutoSaveDebounceMs = 600;
 
+    private SettingsViewModel? _settings;
+    private bool _historyLoaded;
+    private FontFamily? _editorFontFamilyCache;
+    private string? _editorFontFamilyCacheKey;
+    private FontFamily? _jsonEditorFontFamilyCache;
+    private string? _jsonEditorFontFamilyCacheKey;
+    private FontFamily? _resultGridFontFamilyCache;
+    private string? _resultGridFontFamilyCacheKey;
+    private IBrush? _environmentBannerBrushCache;
+    private string? _environmentBannerHexCache;
+    private IBrush? _topBarBackgroundBrushCache;
+    private IBrush? _topBarBorderBrushCache;
+    private IBrush? _topBarForegroundBrushCache;
+    private IBrush? _topBarSecondaryForegroundBrushCache;
+    private string? _topBarChromeCacheKey;
+
     public AppStorageService Storage => _storage;
     public IDatabaseSession? ActiveSession { get; private set; }
     public ConnectionProfile? ActiveProfile => ActiveSession?.Profile;
     public DatabaseSchema? CurrentSchema { get; private set; }
-    public SettingsViewModel Settings { get; }
 
     public ObservableCollection<ConnectionItemViewModel> Connections { get; } = [];
     public ObservableCollection<ConnectionItemViewModel> FilteredQuickConnections { get; } = [];
@@ -98,6 +114,9 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial string? DefaultBackupDirectory { get; set; }
 
+    [ObservableProperty]
+    public partial bool UseLowMemoryRenderer { get; set; }
+
     public CliToolsConfig CliTools { get; private set; } = new();
 
     public string EffectiveScriptsDirectory => string.IsNullOrWhiteSpace(ScriptsDirectory)
@@ -109,9 +128,44 @@ public partial class MainWindowViewModel : ObservableObject
         : DefaultBackupDirectory.Trim();
     public bool IsCustomBackupDirectory => !string.IsNullOrWhiteSpace(DefaultBackupDirectory);
 
-    public FontFamily EditorFontFamily => FontHelper.BuildFontFamily(EditorFontFamilyName, FontHelper.EditorFallbackStack);
-    public FontFamily JsonEditorFontFamily => FontHelper.BuildFontFamily(JsonEditorFontFamilyName, FontHelper.EditorFallbackStack);
-    public FontFamily ResultGridFontFamily => FontHelper.BuildFontFamily(ResultGridFontFamilyName, FontHelper.GridFallbackStack);
+    public FontFamily EditorFontFamily
+    {
+        get
+        {
+            if (_editorFontFamilyCache is null || !string.Equals(_editorFontFamilyCacheKey, EditorFontFamilyName, StringComparison.Ordinal))
+            {
+                _editorFontFamilyCacheKey = EditorFontFamilyName;
+                _editorFontFamilyCache = FontHelper.BuildFontFamily(EditorFontFamilyName, FontHelper.EditorFallbackStack);
+            }
+            return _editorFontFamilyCache;
+        }
+    }
+
+    public FontFamily JsonEditorFontFamily
+    {
+        get
+        {
+            if (_jsonEditorFontFamilyCache is null || !string.Equals(_jsonEditorFontFamilyCacheKey, JsonEditorFontFamilyName, StringComparison.Ordinal))
+            {
+                _jsonEditorFontFamilyCacheKey = JsonEditorFontFamilyName;
+                _jsonEditorFontFamilyCache = FontHelper.BuildFontFamily(JsonEditorFontFamilyName, FontHelper.EditorFallbackStack);
+            }
+            return _jsonEditorFontFamilyCache;
+        }
+    }
+
+    public FontFamily ResultGridFontFamily
+    {
+        get
+        {
+            if (_resultGridFontFamilyCache is null || !string.Equals(_resultGridFontFamilyCacheKey, ResultGridFontFamilyName, StringComparison.Ordinal))
+            {
+                _resultGridFontFamilyCacheKey = ResultGridFontFamilyName;
+                _resultGridFontFamilyCache = FontHelper.BuildFontFamily(ResultGridFontFamilyName, FontHelper.GridFallbackStack);
+            }
+            return _resultGridFontFamilyCache;
+        }
+    }
     public CsvExportOptions CsvExportOptions => new(CsvSeparator, CsvEncoding, CsvQuoteTextColumns);
 
     [ObservableProperty]
@@ -184,9 +238,91 @@ public partial class MainWindowViewModel : ObservableObject
             AccessMode.Full => "FULL ACCESS",
             _ => "SAFE"
         };
-    public IBrush EnvironmentBannerBrush => ActiveProfile is null
-        ? new SolidColorBrush(Color.Parse("#334155"))
-        : new SolidColorBrush(Color.Parse(ActiveProfile.GetAccentHex()));
+    public IBrush EnvironmentBannerBrush
+    {
+        get
+        {
+            var hex = ActiveProfile?.GetAccentHex() ?? "#334155";
+            if (_environmentBannerBrushCache is null || !string.Equals(_environmentBannerHexCache, hex, StringComparison.Ordinal))
+            {
+                _environmentBannerHexCache = hex;
+                var color = Color.TryParse(hex, out var parsed) ? parsed : Color.Parse("#3B82F6");
+                _environmentBannerBrushCache = new SolidColorBrush(color);
+            }
+            return _environmentBannerBrushCache;
+        }
+    }
+
+    public IBrush TopBarBackgroundBrush
+    {
+        get
+        {
+            EnsureTopBarChromeBrushes();
+            return _topBarBackgroundBrushCache!;
+        }
+    }
+
+    public IBrush TopBarBorderBrush
+    {
+        get
+        {
+            EnsureTopBarChromeBrushes();
+            return _topBarBorderBrushCache!;
+        }
+    }
+
+    public IBrush TopBarForegroundBrush
+    {
+        get
+        {
+            EnsureTopBarChromeBrushes();
+            return _topBarForegroundBrushCache!;
+        }
+    }
+
+    public IBrush TopBarSecondaryForegroundBrush
+    {
+        get
+        {
+            EnsureTopBarChromeBrushes();
+            return _topBarSecondaryForegroundBrushCache!;
+        }
+    }
+
+    private void EnsureTopBarChromeBrushes()
+    {
+        var palette = ThemeManager.CurrentPalette;
+        var key = $"{HasActiveConnection}|{ActiveProfile?.GetAccentHex() ?? "offline"}|{palette.Name}";
+        if (_topBarBackgroundBrushCache is not null && string.Equals(_topBarChromeCacheKey, key, StringComparison.Ordinal))
+            return;
+
+        _topBarChromeCacheKey = key;
+
+        if (!HasActiveConnection)
+        {
+            _topBarBackgroundBrushCache = new SolidColorBrush(palette.PanelHeaderBg);
+            _topBarBorderBrushCache = new SolidColorBrush(palette.BorderSubtle);
+            _topBarForegroundBrushCache = new SolidColorBrush(palette.TextPrimary);
+            _topBarSecondaryForegroundBrushCache = new SolidColorBrush(palette.TextSecondary);
+            return;
+        }
+
+        var isLightTheme = palette.BaseVariant == Avalonia.Styling.ThemeVariant.Light;
+        var chrome = ConnectionChromePalette.FromAccentHex(ActiveProfile?.GetAccentHex(), isLightTheme);
+        _topBarBackgroundBrushCache = new SolidColorBrush(Color.FromRgb(chrome.Background.R, chrome.Background.G, chrome.Background.B));
+        _topBarBorderBrushCache = new SolidColorBrush(Color.FromRgb(chrome.Border.R, chrome.Border.G, chrome.Border.B));
+        _topBarForegroundBrushCache = new SolidColorBrush(Color.FromRgb(chrome.Foreground.R, chrome.Foreground.G, chrome.Foreground.B));
+        _topBarSecondaryForegroundBrushCache = new SolidColorBrush(Color.FromRgb(chrome.SecondaryForeground.R, chrome.SecondaryForeground.G, chrome.SecondaryForeground.B));
+    }
+
+    private void NotifyTopBarChromeChanged()
+    {
+        _topBarChromeCacheKey = null;
+        OnPropertyChanged(nameof(TopBarBackgroundBrush));
+        OnPropertyChanged(nameof(TopBarBorderBrush));
+        OnPropertyChanged(nameof(TopBarForegroundBrush));
+        OnPropertyChanged(nameof(TopBarSecondaryForegroundBrush));
+    }
 
     // UI dialog hooks injected by MainWindow
     public Func<ConnectionDialogViewModel, Task<ConnectionProfile?>>? ShowConnectionDialogAsync { get; set; }
@@ -212,7 +348,17 @@ public partial class MainWindowViewModel : ObservableObject
         _storage = storage;
         Connections.CollectionChanged += (_, _) => RebuildFilteredQuickConnections();
         LoadInitialState();
-        Settings = new SettingsViewModel(this);
+    }
+
+    public SettingsViewModel GetOrCreateSettings() => _settings ??= new SettingsViewModel(this);
+
+    public void ReleaseSettings()
+    {
+        if (_settings is null)
+            return;
+
+        _settings.Dispose();
+        _settings = null;
     }
 
     private void LoadInitialState()
@@ -234,6 +380,7 @@ public partial class MainWindowViewModel : ObservableObject
             CsvQuoteTextColumns = settings.CsvQuoteTextColumns;
             ScriptsDirectory = settings.ScriptsDirectory;
             DefaultBackupDirectory = settings.DefaultBackupDirectory;
+            UseLowMemoryRenderer = settings.UseLowMemoryRenderer;
             CliTools = settings.CliTools.Clone();
             ThemeManager.ApplyTheme(SelectedThemeName);
 
@@ -241,8 +388,11 @@ public partial class MainWindowViewModel : ObservableObject
                 Connections.Add(new ConnectionItemViewModel(profile));
             RebuildFilteredQuickConnections();
 
-            _allHistory.AddRange(_storage.LoadHistory());
-            RebuildFilteredHistory();
+            if (ShowHistoryDrawer)
+            {
+                EnsureHistoryLoaded();
+                RebuildFilteredHistory();
+            }
 
             _workspaceSession = _storage.LoadSession();
             if (_workspaceSession.LastDatabasesByConnection is { Count: > 0 })
@@ -296,6 +446,7 @@ public partial class MainWindowViewModel : ObservableObject
         settings.CsvQuoteTextColumns = CsvQuoteTextColumns;
         settings.ScriptsDirectory = ScriptsDirectory;
         settings.DefaultBackupDirectory = DefaultBackupDirectory;
+        settings.UseLowMemoryRenderer = UseLowMemoryRenderer;
         settings.CliTools = CliTools.Clone();
         settings.Normalize();
         _storage.SaveSettings(settings);
@@ -308,18 +459,36 @@ public partial class MainWindowViewModel : ObservableObject
         SnapshotCurrentScopeIntoSession();
         PersistSettings();
         _storage.SaveSession(_workspaceSession);
-        _storage.SaveHistory(_allHistory);
+        if (_historyLoaded)
+            _storage.SaveHistory(_allHistory);
     }
 
     partial void OnSelectedThemeNameChanged(string value)
     {
         ThemeManager.ApplyTheme(value);
+        NotifyTopBarChromeChanged();
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnUseLowMemoryRendererChanged(bool value)
+    {
         if (!_isLoadingState)
             PersistSettings();
     }
 
     partial void OnShowHistoryDrawerChanged(bool value)
     {
+        if (value)
+        {
+            EnsureHistoryLoaded();
+            RebuildFilteredHistory();
+        }
+        else
+        {
+            FilteredHistory.Clear();
+        }
+
         if (!_isLoadingState)
             PersistSettings();
     }
@@ -556,6 +725,7 @@ public partial class MainWindowViewModel : ObservableObject
                 ActiveTab = Tabs[Math.Clamp(idx - 1, 0, Tabs.Count - 1)];
         }
 
+        tab.Dispose();
         SnapshotCurrentScopeIntoSession();
         _storage.SaveSession(_workspaceSession);
     }
@@ -885,6 +1055,7 @@ public partial class MainWindowViewModel : ObservableObject
             NotifyConnectionMetadataChanged();
             RebuildFilteredDatabases();
             await RefreshSchemaAsync();
+            RequestMemoryTrim();
 
             GlobalStatus = $"Connected to {ActiveProfile.Name} / {ActiveDatabase} ({ActiveProfile.Environment.ToString().ToUpperInvariant()})";
         }
@@ -1016,6 +1187,8 @@ public partial class MainWindowViewModel : ObservableObject
             t.NotifySchemaUpdated();
             t.NotifyAccessModeUpdated();
         }
+        if (switchToDisconnectedWorkspace)
+            RequestMemoryTrim();
         GlobalStatus = "Disconnected";
     }
 
@@ -1075,10 +1248,21 @@ public partial class MainWindowViewModel : ObservableObject
         NotifyTabSqlChanged(tab);
     }
 
+    private void EnsureHistoryLoaded()
+    {
+        if (_historyLoaded)
+            return;
+
+        _allHistory.AddRange(_storage.LoadHistory());
+        _historyLoaded = true;
+    }
+
     public void RecordHistory(string sql, QueryResult result)
     {
         if (ActiveProfile is null)
             return;
+
+        EnsureHistoryLoaded();
 
         var entry = new QueryHistoryEntry
         {
@@ -1097,13 +1281,18 @@ public partial class MainWindowViewModel : ObservableObject
         if (_allHistory.Count > 1000)
             _allHistory.RemoveRange(1000, _allHistory.Count - 1000);
 
-        RebuildFilteredHistory();
+        if (ShowHistoryDrawer)
+            RebuildFilteredHistory();
         _storage.SaveHistory(_allHistory);
     }
 
     private void RebuildFilteredHistory()
     {
         FilteredHistory.Clear();
+        if (!ShowHistoryDrawer)
+            return;
+
+        EnsureHistoryLoaded();
         var filter = (HistoryFilter ?? string.Empty).Trim();
         foreach (var item in _allHistory)
         {
@@ -1156,6 +1345,7 @@ public partial class MainWindowViewModel : ObservableObject
                 IsExpanded = true
             };
 
+            var tableNodes = new List<SchemaTreeNodeViewModel>(schema.Tables.Count);
             foreach (var tbl in schema.Tables)
             {
                 if (hasFilter && !tbl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -1175,75 +1365,111 @@ public partial class MainWindowViewModel : ObservableObject
                     IsExpanded = hasFilter
                 };
 
-                var colsFolder = new SchemaTreeNodeViewModel
+                bool hasDetails = tbl.Columns.Count > 0 || tbl.Indexes.Count > 0 || tbl.ForeignKeys.Count > 0;
+                if (hasDetails)
                 {
-                    Title = $"Columns ({tbl.Columns.Count})",
-                    IconGlyph = "▤",
-                    Kind = SchemaNodeKind.Folder,
-                    IsExpanded = hasFilter
-                };
-                foreach (var col in tbl.Columns)
-                {
-                    colsFolder.Children.Add(new SchemaTreeNodeViewModel
+                    var capturedSchema = schema;
+                    var capturedTable = tbl;
+                    if (hasFilter)
                     {
-                        Title = col.Name,
-                        Subtitle = $"{col.DataType}{(col.IsPrimaryKey ? " [PK]" : "")}{(col.IsNullable ? "" : " NOT NULL")}",
-                        IconGlyph = col.IsPrimaryKey ? "🔑" : "•",
-                        Kind = SchemaNodeKind.Column,
-                        SchemaName = schema.Name,
-                        TableName = tbl.Name
-                    });
-                }
-                tblNode.Children.Add(colsFolder);
-
-                if (tbl.Indexes.Count > 0)
-                {
-                    var idxFolder = new SchemaTreeNodeViewModel
-                    {
-                        Title = $"Indexes ({tbl.Indexes.Count})",
-                        IconGlyph = "⚡",
-                        Kind = SchemaNodeKind.Folder
-                    };
-                    foreach (var idx in tbl.Indexes)
-                    {
-                        idxFolder.Children.Add(new SchemaTreeNodeViewModel
-                        {
-                            Title = idx.Name,
-                            Subtitle = $"{(idx.IsUnique ? "UNIQUE " : "")}({string.Join(", ", idx.Columns)})",
-                            IconGlyph = "•",
-                            Kind = SchemaNodeKind.Index
-                        });
+                        tblNode.SetChildren(BuildTableDetailFolders(capturedSchema.Name, capturedTable, expandFolders: true));
                     }
-                    tblNode.Children.Add(idxFolder);
-                }
-
-                if (tbl.ForeignKeys.Count > 0)
-                {
-                    var fkFolder = new SchemaTreeNodeViewModel
+                    else
                     {
-                        Title = $"Foreign Keys ({tbl.ForeignKeys.Count})",
-                        IconGlyph = "🔗",
-                        Kind = SchemaNodeKind.Folder
-                    };
-                    foreach (var fk in tbl.ForeignKeys)
-                    {
-                        fkFolder.Children.Add(new SchemaTreeNodeViewModel
-                        {
-                            Title = fk.Column,
-                            Subtitle = $"→ {fk.ReferencedTable}.{fk.ReferencedColumn}",
-                            IconGlyph = "↗",
-                            Kind = SchemaNodeKind.ForeignKey
-                        });
+                        tblNode.SetLazyChildren(() => BuildTableDetailFolders(capturedSchema.Name, capturedTable, expandFolders: false));
                     }
-                    tblNode.Children.Add(fkFolder);
                 }
 
-                schemaNode.Children.Add(tblNode);
+                tableNodes.Add(tblNode);
             }
 
-            if (schemaNode.Children.Count > 0 || !hasFilter)
+            schemaNode.SetChildren(tableNodes);
+
+            if (tableNodes.Count > 0 || !hasFilter)
                 SchemaTree.Add(schemaNode);
         }
+    }
+
+    private static IReadOnlyList<SchemaTreeNodeViewModel> BuildTableDetailFolders(
+        string schemaName,
+        TableInfo tbl,
+        bool expandFolders)
+    {
+        var folders = new List<SchemaTreeNodeViewModel>(3);
+
+        var colNodes = new List<SchemaTreeNodeViewModel>(tbl.Columns.Count);
+        foreach (var col in tbl.Columns)
+        {
+            colNodes.Add(new SchemaTreeNodeViewModel
+            {
+                Title = col.Name,
+                Subtitle = $"{col.DataType}{(col.IsPrimaryKey ? " [PK]" : "")}{(col.IsNullable ? "" : " NOT NULL")}",
+                IconGlyph = col.IsPrimaryKey ? "🔑" : "•",
+                Kind = SchemaNodeKind.Column,
+                SchemaName = schemaName,
+                TableName = tbl.Name
+            });
+        }
+
+        var colsFolder = new SchemaTreeNodeViewModel
+        {
+            Title = $"Columns ({tbl.Columns.Count})",
+            IconGlyph = "▤",
+            Kind = SchemaNodeKind.Folder,
+            IsExpanded = expandFolders
+        };
+        colsFolder.SetChildren(colNodes);
+        folders.Add(colsFolder);
+
+        if (tbl.Indexes.Count > 0)
+        {
+            var idxNodes = new List<SchemaTreeNodeViewModel>(tbl.Indexes.Count);
+            foreach (var idx in tbl.Indexes)
+            {
+                idxNodes.Add(new SchemaTreeNodeViewModel
+                {
+                    Title = idx.Name,
+                    Subtitle = $"{(idx.IsUnique ? "UNIQUE " : "")}({string.Join(", ", idx.Columns)})",
+                    IconGlyph = "•",
+                    Kind = SchemaNodeKind.Index
+                });
+            }
+
+            var idxFolder = new SchemaTreeNodeViewModel
+            {
+                Title = $"Indexes ({tbl.Indexes.Count})",
+                IconGlyph = "⚡",
+                Kind = SchemaNodeKind.Folder
+            };
+            idxFolder.SetChildren(idxNodes);
+            folders.Add(idxFolder);
+        }
+
+        if (tbl.ForeignKeys.Count > 0)
+        {
+            var fkNodes = new List<SchemaTreeNodeViewModel>(tbl.ForeignKeys.Count);
+            foreach (var fk in tbl.ForeignKeys)
+            {
+                fkNodes.Add(new SchemaTreeNodeViewModel
+                {
+                    Title = fk.Column,
+                    Subtitle = $"→ {fk.ReferencedTable}.{fk.ReferencedColumn}",
+                    IconGlyph = "↗",
+                    Kind = SchemaNodeKind.ForeignKey
+                });
+            }
+
+            var fkFolder = new SchemaTreeNodeViewModel
+            {
+                Title = $"Foreign Keys ({tbl.ForeignKeys.Count})",
+                IconGlyph = "🔗",
+                Kind = SchemaNodeKind.Folder
+            };
+            fkFolder.SetChildren(fkNodes);
+            folders.Add(fkFolder);
+        }
+
+        return folders;
     }
 
     private void RebuildFilteredDatabases()
@@ -1303,6 +1529,7 @@ public partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveEnvironmentBadge));
         OnPropertyChanged(nameof(ActiveAccessModeBadge));
         OnPropertyChanged(nameof(EnvironmentBannerBrush));
+        NotifyTopBarChromeChanged();
         foreach (var t in Tabs)
             t.NotifyAccessModeUpdated();
     }
@@ -1594,6 +1821,8 @@ public partial class MainWindowViewModel : ObservableObject
                 });
             }
 
+            foreach (var oldTab in Tabs)
+                oldTab.Dispose();
             Tabs.Clear();
             foreach (var tab in loadedTabs)
                 Tabs.Add(tab);
@@ -1606,6 +1835,12 @@ public partial class MainWindowViewModel : ObservableObject
         {
             _isSwitchingWorkspace = false;
         }
+    }
+
+    private static void RequestMemoryTrim()
+    {
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
     }
 
     private void SnapshotCurrentScopeIntoSession()

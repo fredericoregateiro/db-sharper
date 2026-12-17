@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="DbSharper.Core/DbSharper.Core.csproj" />
+  <Project Path="db-sharper/db-sharper.csproj" />
+  <Project Path="DbSharper.Tests/DbSharper.Tests.csproj" />
+</Solution>

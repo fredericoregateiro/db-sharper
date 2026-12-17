@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- 3-facet rounded hexagon modeled on vscode-icons:file_type_csharp2 in sky-blue tones -->
+  <g transform="scale(16)">
+    <path fill="#38BDF8" d="M29 10.232a2.4 2.4 0 0 0-.318-1.244 2.45 2.45 0 0 0-.936-.879q-5.194-2.868-10.393-5.733a2.64 2.64 0 0 0-2.763.024c-1.378.779-8.275 4.565-10.331 5.706A2.29 2.29 0 0 0 3 10.231V21.77a2.4 2.4 0 0 0 .3 1.22 2.43 2.43 0 0 0 .954.9c2.056 1.141 8.954 4.927 10.332 5.706a2.64 2.64 0 0 0 2.763.026q5.19-2.871 10.386-5.733a2.44 2.44 0 0 0 .955-.9 2.4 2.4 0 0 0 .3-1.22V10.232Z" />
+    <path fill="#0284C7" d="M28.549 23.171a2 2 0 0 0 .147-.182 2.4 2.4 0 0 0 .3-1.22V10.232a2.4 2.4 0 0 0-.318-1.244c-.036-.059-.089-.105-.13-.16L16 16Z" />
+    <path fill="#0369A1" d="M28.549 23.171 16 16 3.451 23.171a2.4 2.4 0 0 0 .809.72c2.056 1.141 8.954 4.927 10.332 5.706a2.64 2.64 0 0 0 2.763.026q5.19-2.871 10.386-5.733a2.4 2.4 0 0 0 .808-.719Z" />
+  </g>
+
+  <!-- Subtle drop shadow for crisp contrast against #38BDF8 -->
+  <g transform="translate(0,5)" fill="#0C4A6E" fill-opacity="0.24" fill-rule="nonzero">
+    <path d="M 96 176 H 146 A 80 80 0 0 1 146 336 H 96 Z M 128 208 V 304 H 146 A 48 48 0 0 0 146 208 Z" />
+    <path d="M 250 176 H 322 A 42 42 0 0 1 322 260 H 250 Z M 250 246 H 329 A 45 45 0 0 1 329 336 H 250 Z M 282 204 V 242 H 315 A 19 19 0 0 0 315 204 Z M 282 268 V 308 H 322 A 20 20 0 0 0 322 268 Z" />
+    <rect x="391" y="142" width="10" height="54" />
+    <rect x="409" y="142" width="10" height="54" />
+    <rect x="378" y="155" width="54" height="10" />
+    <rect x="378" y="173" width="54" height="10" />
+  </g>
+
+  <!-- Geometric DB centered + discreet # in upper-right -->
+  <g fill="#FFFFFF" fill-rule="nonzero">
+    <path d="M 96 176 H 146 A 80 80 0 0 1 146 336 H 96 Z M 128 208 V 304 H 146 A 48 48 0 0 0 146 208 Z" />
+    <path d="M 250 176 H 322 A 42 42 0 0 1 322 260 H 250 Z M 250 246 H 329 A 45 45 0 0 1 329 336 H 250 Z M 282 204 V 242 H 315 A 19 19 0 0 0 315 204 Z M 282 268 V 308 H 322 A 20 20 0 0 0 322 268 Z" />
+    <rect x="391" y="142" width="10" height="54" />
+    <rect x="409" y="142" width="10" height="54" />
+    <rect x="378" y="155" width="54" height="10" />
+    <rect x="378" y="173" width="54" height="10" />
+  </g>
+</svg>

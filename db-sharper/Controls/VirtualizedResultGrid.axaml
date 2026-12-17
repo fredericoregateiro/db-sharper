@@ -1,0 +1,98 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:DbSharper.Controls"
+             x:Class="DbSharper.Controls.VirtualizedResultGrid"
+             x:DataType="local:VirtualizedResultGrid">
+    <UserControl.Styles>
+        <Style Selector="ListBox.result-rows">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.result-rows > ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.result-rows > ListBoxItem:selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.result-rows > ListBoxItem:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.grid-sort-btn">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.grid-sort-btn:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid Background="{DynamicResource SurfaceBgBrush}">
+        <ScrollViewer x:Name="HorizontalScroller"
+                      HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Disabled">
+            <Grid RowDefinitions="Auto,*">
+                <!-- Header Row -->
+                <Border x:Name="HeaderBorder"
+                        Grid.Row="0"
+                        Height="30"
+                        Background="{DynamicResource GridHeaderBgBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="0,0,0,1">
+                    <StackPanel x:Name="HeaderPanel"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Stretch" />
+                </Border>
+
+                <!-- Virtualized Data Rows -->
+                <ListBox x:Name="RowsListBox"
+                         Grid.Row="1"
+                         Classes="result-rows"
+                         SelectionMode="Single"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="local:ResultRowItem">
+                            <local:ResultRowControl RowItem="{Binding}" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </ScrollViewer>
+
+        <!-- Inline Cell Edit Overlay -->
+        <Border x:Name="InlineEditorHost"
+                IsVisible="False"
+                ClipToBounds="True"
+                ZIndex="10"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Background="{DynamicResource InputBgBrush}"
+                BorderBrush="{DynamicResource AccentBrush}"
+                BorderThickness="1.5">
+            <TextBox x:Name="InlineEditorTextBox"
+                     MinWidth="0"
+                     MinHeight="0"
+                     BorderThickness="0"
+                     Padding="6,0"
+                     HorizontalAlignment="Stretch"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Center"
+                     Background="Transparent"
+                     Foreground="{DynamicResource TextPrimaryBrush}" />
+        </Border>
+    </Grid>
+</UserControl>

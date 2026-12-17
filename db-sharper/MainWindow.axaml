@@ -1,0 +1,1148 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:DbSharper.ViewModels"
+        xmlns:controls="using:DbSharper.Controls"
+        xmlns:views="using:DbSharper.Views"
+        xmlns:models="using:DbSharper.Core.Models"
+        mc:Ignorable="d" d:DesignWidth="1360" d:DesignHeight="860"
+        x:Class="DbSharper.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="db-sharper"
+        Icon="/Assets/app-icon.ico"
+        Width="1360"
+        Height="860"
+        MinWidth="960"
+        MinHeight="600"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+
+    <Window.Styles>
+        <Style Selector="ListBox.query-tabs">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.query-tabs > ListBoxItem">
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="CornerRadius" Value="5,5,0,0" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.query-tabs > ListBoxItem:selected">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBgBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="4,Auto,*,Auto">
+        <!-- Environment Color Banner (DBDelve-inspired safety bar) -->
+        <Border Grid.Row="0" Background="{Binding EnvironmentBannerBrush}" />
+
+        <!-- Top Application Toolbar -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource PanelHeaderBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="10,6">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <!-- DBDelve-style Quick Connector Bar -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <!-- Sidebar Toggle -->
+                    <Button Classes="quick-icon-btn"
+                            Command="{Binding ToggleSidebarCommand}"
+                            ToolTip.Tip="Toggle Sidebar (Ctrl+B)">
+                        <Path Width="15"
+                              Height="14"
+                              Stretch="Uniform"
+                              Stroke="{DynamicResource TextSecondaryBrush}"
+                              StrokeThickness="1.5"
+                              Data="M2,2 H16 A1,1 0 0 1 17,3 V13 A1,1 0 0 1 16,14 H2 A1,1 0 0 1 1,13 V3 A1,1 0 0 1 2,2 Z M6,2 V14" />
+                    </Button>
+
+                    <!-- Connection Picker -->
+                    <Button x:Name="ConnectionPickerButton"
+                            Classes="quick-picker-btn"
+                            ToolTip.Tip="{Binding ActiveConnectionTitle}">
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedLeft"
+                                    Opened="OnConnectionPickerFlyoutOpened">
+                                <Border Width="310" Padding="4">
+                                    <StackPanel Spacing="6">
+                                        <TextBox x:Name="ConnectionQuickSearchBox"
+                                                 Classes="compact"
+                                                 Text="{Binding ConnectionQuickFilter}"
+                                                 PlaceholderText="Switch connection..." />
+
+                                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel Spacing="2">
+                                                <ItemsControl ItemsSource="{Binding FilteredQuickConnections}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:ConnectionItemViewModel">
+                                                            <Button Classes="flyout-item-btn" Click="OnQuickConnectionItemClick">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                                                    <Border Grid.Column="0"
+                                                                            Width="8"
+                                                                            Height="8"
+                                                                            CornerRadius="4"
+                                                                            Background="{Binding AccentBrush}"
+                                                                            VerticalAlignment="Center" />
+                                                                    <StackPanel Grid.Column="1" Spacing="1">
+                                                                        <TextBlock Text="{Binding Name}"
+                                                                                   FontSize="12.5"
+                                                                                   FontWeight="SemiBold"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock Text="{Binding Endpoint}"
+                                                                                   FontSize="11"
+                                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                    </StackPanel>
+                                                                    <Border Grid.Column="2"
+                                                                            Background="{DynamicResource PanelHeaderBgBrush}"
+                                                                            CornerRadius="3"
+                                                                            Padding="5,1"
+                                                                            VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding EngineBadge}"
+                                                                                   FontSize="10"
+                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                    </Border>
+                                                                    <TextBlock Grid.Column="3"
+                                                                               Text="✓"
+                                                                               FontSize="12"
+                                                                               FontWeight="Bold"
+                                                                               Foreground="{DynamicResource AccentBrush}"
+                                                                               IsVisible="{Binding IsConnected}"
+                                                                               VerticalAlignment="Center" />
+                                                                </Grid>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+
+                                                <TextBlock Text="No matching connections."
+                                                           FontSize="12"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Margin="8,6"
+                                                           IsVisible="{Binding !HasFilteredQuickConnections}" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+
+                                        <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                                        <Button Classes="flyout-item-btn" Click="OnQuickNewConnectionClick">
+                                            <TextBlock Text="+ New Connection..." FontSize="12.5" FontWeight="SemiBold" />
+                                        </Button>
+                                        <Button Classes="flyout-item-btn"
+                                                Click="OnQuickDisconnectClick"
+                                                IsVisible="{Binding HasActiveConnection}">
+                                            <TextBlock Text="Disconnect" FontSize="12.5" Foreground="#F87171" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </Flyout>
+                        </Button.Flyout>
+
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <!-- MariaDB terracotta seal -->
+                            <Viewbox Width="17"
+                                     Height="13"
+                                     Stretch="Uniform"
+                                     IsVisible="{Binding IsActiveMariaDb}">
+                                <Canvas Width="32" Height="32">
+                                    <Path Fill="#C0765A"
+                                          Data="M29.386 6.7c-.433.014-.3.139-1.231.369a18.911 18.911 0 0 0-3.114.588c-3.035 1.273-3.644 5.624-6.4 7.182c-2.063 1.165-4.143 1.258-6.014 1.844a11 11 0 0 0-3.688 2.136c-.865.745-.887 1.4-1.791 2.336c-.966 1-3.841.017-5.143 1.547c.42.424.6.543 1.431.433c-.171.325-1.18.6-.983 1.075c.208.5 2.648.843 4.866-.5c1.033-.624 1.856-1.523 3.465-1.737a26.674 26.674 0 0 1 6.89.526a10.738 10.738 0 0 1-1.65 2.623c-.178.192.357.213.968.1a9.644 9.644 0 0 0 2.72-.973c1.019-.593 1.173-2.114 2.423-2.443a2.8 2.8 0 0 0 3.766.467c-1.031-.292-1.316-2.487-.968-3.455c.33-.916.656-2.381.988-3.591c.357-1.3.488-2.939.92-3.6a8.517 8.517 0 0 1 1.99-1.9A2.792 2.792 0 0 0 30 7.336c-.006-.414-.22-.645-.614-.632Z" />
+                                    <Path Fill="#c49a6c"
+                                          Data="M2.9 24.122a6.216 6.216 0 0 0 3.809-.55a34.319 34.319 0 0 1 3.4-1.842c1.872-.6 3.924 0 5.925.121a8.616 8.616 0 0 0 1.449-.022c.745-.458.73-2.172 1.455-2.329a8.263 8.263 0 0 1-2.038 5.24a5.835 5.835 0 0 0 4.351-3.319a12.259 12.259 0 0 0 .7-1.63c.311.239.135.965.291 1.358c1.5-.834 2.353-2.736 2.921-4.66c.656-2.227.925-4.481 1.349-5.14a5.608 5.608 0 0 1 1.63-1.449a2.625 2.625 0 0 0 1.365-1.85c-.7-.065-.866-.228-.97-.582a2.1 2.1 0 0 1-1.042.252c-.317.01-.666 0-1.092.039c-3.523.362-3.971 4.245-6.229 6.447a5.3 5.3 0 0 1-.53.45a11.107 11.107 0 0 1-2.653 1.352c-1.444.552-2.817.591-4.172 1.067A12.5 12.5 0 0 0 10 18.49c-.2.14-.4.283-.574.428a5.62 5.62 0 0 0-1.1 1.275a8.473 8.473 0 0 1-1.079 1.389c-.749.735-3.546.214-4.531.9a.8.8 0 0 0-.256.276c.537.244.9.094 1.514.163c.081.587-1.275.935-1.075 1.205Z" />
+                                    <Path Fill="#002b64"
+                                          Data="M25.231 9.216a.832.832 0 0 0 1.358-.776c-.775-.065-1.224.198-1.358.776m3.477-1.007a2.594 2.594 0 0 0-.387 1.345c0 .122-.092.2-.094.017a2.649 2.649 0 0 1 .385-1.385c.088-.16.145-.094.096.023m-.134-.109a3.2 3.2 0 0 0-.6 1.455c-.012.121-.11.2-.095.009a3.263 3.263 0 0 1 .6-1.495c.106-.148.155-.077.095.031m-.121-.135a3.785 3.785 0 0 0-.88 1.531c-.022.119-.126.186-.1 0a3.928 3.928 0 0 1 .885-1.57c.121-.142.163-.067.095.039m-.109-.155a5.223 5.223 0 0 0-1.121 1.64c-.039.115-.151.167-.095-.012A5.193 5.193 0 0 1 28.26 7.76c.135-.126.167-.045.084.051Z" />
+                                </Canvas>
+                            </Viewbox>
+
+                            <!-- MySQL cylinder -->
+                            <Viewbox Width="16"
+                                     Height="16"
+                                     Stretch="Uniform"
+                                     IsVisible="{Binding IsActiveMySql}">
+                                <Canvas Width="32" Height="32">
+                                    <Path Fill="#38BDF8"
+                                          Data="M8.785 6.865a3.055 3.055 0 0 0-.785.1V7h.038a6.461 6.461 0 0 0 .612.785c.154.306.288.611.441.917l.038-.039a1.074 1.074 0 0 0 .4-.957a4.314 4.314 0 0 1-.23-.4c-.115-.191-.364-.287-.517-.44" />
+                                    <Path Fill="#00758f"
+                                          Data="F0 M27.78 23.553a8.849 8.849 0 0 0-3.712.536c-.287.115-.745.115-.785.478c.154.153.172.4.307.613a4.467 4.467 0 0 0 .995 1.167c.4.306.8.611 1.225.879c.745.461 1.588.728 2.314 1.187c.422.268.842.612 1.264.9c.21.153.343.4.611.5v-.058a3.844 3.844 0 0 0-.291-.613c-.191-.19-.383-.363-.575-.554a9.118 9.118 0 0 0-1.99-1.932c-.613-.422-1.953-1-2.2-1.7l-.039-.039a7.69 7.69 0 0 0 1.321-.308c.65-.172 1.243-.133 1.912-.3c.307-.077.862-.268.862-.268v-.3c-.342-.34-.587-.795-.947-1.116a25.338 25.338 0 0 0-3.122-2.328c-.587-.379-1.344-.623-1.969-.946c-.226-.114-.6-.17-.737-.36a7.594 7.594 0 0 1-.776-1.457a46.84 46.84 0 0 1-1.551-3.293a20.236 20.236 0 0 0-.965-2.157A19.078 19.078 0 0 0 11.609 5a9.07 9.07 0 0 0-2.421-.776c-.474-.02-.946-.057-1.419-.075a7.55 7.55 0 0 1-.869-.664C5.818 2.8 3.038 1.328 2.242 3.277C1.732 4.508 3 5.718 3.435 6.343A8.866 8.866 0 0 1 4.4 7.762c.133.322.171.663.3 1a22.556 22.556 0 0 0 .987 2.538a8.946 8.946 0 0 0 .7 1.172c.153.209.417.3.474.645a5.421 5.421 0 0 0-.436 1.419a8.336 8.336 0 0 0 .549 6.358c.3.473 1.022 1.514 1.987 1.116c.851-.34.662-1.419.908-2.364c.056-.229.019-.379.132-.53v.184s.483 1.061.723 1.6a10.813 10.813 0 0 0 2.4 2.59A3.514 3.514 0 0 1 14 24.657V25h.427a1.054 1.054 0 0 0-.427-.788a9.4 9.4 0 0 1-.959-1.16a24.992 24.992 0 0 1-2.064-3.519c-.3-.6-.553-1.258-.793-1.857c-.11-.231-.11-.58-.295-.7a7.266 7.266 0 0 0-.884 1.313a11.419 11.419 0 0 0-.517 2.921c-.073.02-.037 0-.073.038c-.589-.155-.792-.792-1.014-1.332a8.756 8.756 0 0 1-.166-5.164c.128-.405.683-1.681.461-2.068c-.111-.369-.48-.58-.682-.871a7.767 7.767 0 0 1-.663-1.237C5.912 9.5 5.69 8.3 5.212 7.216a10.4 10.4 0 0 0-.921-1.489A9.586 9.586 0 0 1 3.276 4.22c-.092-.213-.221-.561-.074-.793a.3.3 0 0 1 .259-.252c.238-.212.921.058 1.16.174a9.2 9.2 0 0 1 1.824.967c.258.194.866.685.866.685h.18c.612.133 1.3.037 1.876.21a12.247 12.247 0 0 1 2.755 1.32a16.981 16.981 0 0 1 5.969 6.545c.23.439.327.842.537 1.3c.4.94.9 1.9 1.3 2.814a12.578 12.578 0 0 0 1.36 2.564c.286.4 1.435.612 1.952.822a13.7 13.7 0 0 1 1.32.535c.651.4 1.3.861 1.913 1.3c.305.23 1.262.708 1.32 1.091" />
+                                </Canvas>
+                            </Viewbox>
+
+                            <!-- PostgreSQL elephant (vscode-icons:file-type-pgsql) -->
+                            <Viewbox Width="16"
+                                     Height="16"
+                                     Stretch="Uniform"
+                                     IsVisible="{Binding IsActivePostgres}">
+                                <Canvas Width="32" Height="32">
+                                    <Path Fill="#FFFFFF"
+                                          Stroke="#000000"
+                                          StrokeJoin="Round"
+                                          StrokeThickness="1.5"
+                                          Data="F1 M28.74 18.98q-.18-.55-1.15-.35c-1.9.4-2.6.12-2.83-.04a26 26 0 0 0 3.37-7.57 14 14 0 0 0 .5-3.25 3.5 3.5 0 0 0-.5-2.2 7.5 7.5 0 0 0-6.05-2.83 10 10 0 0 0-3.5.55 9 9 0 0 0-2-.25 5.7 5.7 0 0 0-3.34.93 15 15 0 0 0-2.74-.72 7 7 0 0 0-5.24.8Q3 5.67 3.19 9.71a36 36 0 0 0 1.38 6.35q1.61 5.27 3.45 5.9a2 2 0 0 0 .5.08 2 2 0 0 0 1.56-.89q1.04-1.25 2.16-2.44a3.5 3.5 0 0 0 1.55.42v.04l-.28.34c-.38.48-.45.58-1.66.82-.34.07-1.25.26-1.27.9 0 .7 1.08 1 1.2 1.02a5 5 0 0 0 1.25.16 3.6 3.6 0 0 0 2.5-.93 24 24 0 0 0 .38 5.69 2.85 2.85 0 0 0 2.73 2.1 4 4 0 0 0 .92-.1 3.46 3.46 0 0 0 3.16-3.21c.18-1.03.48-3.47.62-4.8a4 4 0 0 0 1.11.14 7 7 0 0 0 2.52-.48c.71-.33 2-1.14 1.76-1.84Zm-4.69-8.88a8 8 0 0 1-.11 1.1 10 10 0 0 0-.15 1.3 10 10 0 0 0 .1 1.48 5 5 0 0 1-.23 3l-.2-.44-.36-.68c-.68-1.22-2.27-4.08-1.46-5.25.24-.35.86-.7 2.4-.5Zm-1.88-6.57a6.6 6.6 0 0 1 5.34 2.52c.98 1.25-.1 6.91-3.2 11.8l-.1-.12-.04-.05a5.5 5.5 0 0 0 .5-3.8 9 9 0 0 1-.1-1.35 10 10 0 0 1 .14-1.2 8 8 0 0 0 .12-1.5l.01-.2a8.4 8.4 0 0 0-1.9-3.6 9 9 0 0 0-3.05-2.29 10 10 0 0 1 2.3-.2ZM9.47 20.65c-.62.75-1.05.61-1.2.56-.92-.3-2-2.27-2.95-5.38a35 35 0 0 1-1.34-6.16Q3.8 6.06 5.71 4.7c2.07-1.46 5.46-.59 6.82-.14l-.06.06c-2.23 2.25-2.18 6.11-2.17 6.35l.02.4a16 16 0 0 1-.08 3.23A4 4 0 0 0 11.3 18q.14.15.28.27a56 56 0 0 0-2.1 2.4Zm2.4-3.19A3.3 3.3 0 0 1 11 14.7a17 17 0 0 0 .1-3.38l-.02-.24a4.3 4.3 0 0 1 2.92-.86 1.2 1.2 0 0 1 .92 1.03c.64 2.99.08 4.23-.37 5.23l-.26.6-.05.16a10 10 0 0 0-.37 1.1 2.8 2.8 0 0 1-2-.88m.1 4.03a2 2 0 0 1-.51-.22 3 3 0 0 1 .56-.17c1.41-.29 1.63-.5 2.11-1.1l.4-.5c.26-.28.38-.23.6-.14a.8.8 0 0 1 .4.52.6.6 0 0 1-.05.5 3.1 3.1 0 0 1-3.5 1.11Zm7.44 6.91a2.1 2.1 0 0 1-2.76-1.53 31 31 0 0 1-.3-6.85l-.02-.13-.04-.22a1.6 1.6 0 0 0-.86-1.03 1.2 1.2 0 0 0-.8-.1 10 10 0 0 1 .35-1.03l.06-.15q.1-.28.23-.56c.47-1.05 1.11-2.48.41-5.72a2.04 2.04 0 0 0-2.47-1.67 6 6 0 0 0-1.88.6l-.22.1a8.2 8.2 0 0 1 1.92-4.95 4.7 4.7 0 0 1 3.57-1.33 7.6 7.6 0 0 1 5.78 2.76 9 9 0 0 1 1.58 2.7q-2.2-.21-2.96.87c-1.1 1.57.6 4.61 1.42 6.08.15.27.28.5.32.6a5 5 0 0 0 .86 1.39l.2.27c-.43.13-1.23.42-1.16 1.9-.06.73-.48 4.2-.69 5.42-.28 1.62-.87 2.22-2.55 2.58Zm7.24-8.29a6 6 0 0 1-1.9.4 2.4 2.4 0 0 1-1.33-.17c-.05-.92.3-1 .66-1.12q.1 0 .16-.05l.1.08q.99.64 3.4.14h.02a4 4 0 0 1-1.12.72Z" />
+                                    <Path Fill="#336791"
+                                          Data="F1 M27.7 19.05c-3.2.66-3.4-.4-3.4-.4 3.35-5 4.74-11.3 3.5-12.8-3.25-4.2-8.9-2.2-9-2.2l-.1.04a11 11 0 0 0-2.1-.2 5.2 5.2 0 0 0-3.3 1S3.1.3 3.6 9.7c.1 2.04 2.9 15.2 6.2 11.24 1.2-1.45 2.4-2.7 2.4-2.7a3 3 0 0 0 2 .5h.05a2 2 0 0 0 0 .55c-.8.95-.6 1.1-2.3 1.5-1.7.33-.7.96-.04 1.12a3.5 3.5 0 0 0 3.92-1.27l-.05.2c.3.3.6 1.74.5 3.1a9 9 0 0 0 .2 2.95c.3.7.55 2.3 2.8 1.85a3.3 3.3 0 0 0 3-3.2c.1-1.2.3-1 .3-2.1l.2-.55c.2-1.7 0-2.2 1.2-2l.24.06a6 6 0 0 0 2.6-.44c1.4-.65 2.26-1.74.9-1.46" />
+                                    <Path Fill="#FFFFFF"
+                                          Data="F1 M13.88 10.63a1 1 0 0 0-.67.1.3.3 0 0 0-.1.16.5.5 0 0 0 .12.32 1 1 0 0 0 .56.35h.08a.7.7 0 0 0 .7-.47c.02-.25-.34-.4-.69-.46m9.44 0c-.02-.18-.37-.24-.7-.19s-.64.2-.61.4a.7.7 0 0 0 .62.4h.08a1 1 0 0 0 .45-.25.5.5 0 0 0 .17-.34" />
+                                    <Path Fill="#FFFFFF"
+                                          Data="F1 M28.74 18.98q-.18-.55-1.15-.35c-1.9.4-2.6.12-2.83-.04a26 26 0 0 0 3.37-7.57 14 14 0 0 0 .5-3.25 3.5 3.5 0 0 0-.5-2.2 7.5 7.5 0 0 0-6.05-2.83 10 10 0 0 0-3.5.55 9 9 0 0 0-2-.25 5.7 5.7 0 0 0-3.34.93 15 15 0 0 0-2.74-.72 7 7 0 0 0-5.24.8Q3 5.67 3.19 9.71a36 36 0 0 0 1.38 6.35q1.61 5.27 3.45 5.9a2 2 0 0 0 .5.08 2 2 0 0 0 1.56-.89q1.04-1.25 2.16-2.44a3.5 3.5 0 0 0 1.55.42v.04l-.28.34c-.38.48-.45.58-1.66.82-.34.07-1.25.26-1.27.9 0 .7 1.08 1 1.2 1.02a5 5 0 0 0 1.25.16 3.6 3.6 0 0 0 2.5-.93 24 24 0 0 0 .38 5.69 2.85 2.85 0 0 0 2.73 2.1 4 4 0 0 0 .92-.1 3.46 3.46 0 0 0 3.16-3.21c.18-1.03.48-3.47.62-4.8a4 4 0 0 0 1.11.14 7 7 0 0 0 2.52-.48c.71-.33 2-1.14 1.76-1.84Zm-4.69-8.88a8 8 0 0 1-.11 1.1 10 10 0 0 0-.15 1.3 10 10 0 0 0 .1 1.48 5 5 0 0 1-.23 3l-.2-.44-.36-.68c-.68-1.22-2.27-4.08-1.46-5.25.24-.35.86-.7 2.4-.5Zm-1.88-6.57a6.6 6.6 0 0 1 5.34 2.52c.98 1.25-.1 6.91-3.2 11.8l-.1-.12-.04-.05a5.5 5.5 0 0 0 .5-3.8 9 9 0 0 1-.1-1.35 10 10 0 0 1 .14-1.2 8 8 0 0 0 .12-1.5l.01-.2a8.4 8.4 0 0 0-1.9-3.6 9 9 0 0 0-3.05-2.29 10 10 0 0 1 2.3-.2ZM9.47 20.65c-.62.75-1.05.61-1.2.56-.92-.3-2-2.27-2.95-5.38a35 35 0 0 1-1.34-6.16Q3.8 6.06 5.71 4.7c2.07-1.46 5.46-.59 6.82-.14l-.06.06c-2.23 2.25-2.18 6.11-2.17 6.35l.02.4a16 16 0 0 1-.08 3.23A4 4 0 0 0 11.3 18q.14.15.28.27a56 56 0 0 0-2.1 2.4Zm2.4-3.19A3.3 3.3 0 0 1 11 14.7a17 17 0 0 0 .1-3.38l-.02-.24a4.3 4.3 0 0 1 2.92-.86 1.2 1.2 0 0 1 .92 1.03c.64 2.99.08 4.23-.37 5.23l-.26.6-.05.16a10 10 0 0 0-.37 1.1 2.8 2.8 0 0 1-2-.88m.1 4.03a2 2 0 0 1-.51-.22 3 3 0 0 1 .56-.17c1.41-.29 1.63-.5 2.11-1.1l.4-.5c.26-.28.38-.23.6-.14a.8.8 0 0 1 .4.52.6.6 0 0 1-.05.5 3.1 3.1 0 0 1-3.5 1.11Zm7.44 6.91a2.1 2.1 0 0 1-2.76-1.53 31 31 0 0 1-.3-6.85l-.02-.13-.04-.22a1.6 1.6 0 0 0-.86-1.03 1.2 1.2 0 0 0-.8-.1 10 10 0 0 1 .35-1.03l.06-.15q.1-.28.23-.56c.47-1.05 1.11-2.48.41-5.72a2.04 2.04 0 0 0-2.47-1.67 6 6 0 0 0-1.88.6l-.22.1a8.2 8.2 0 0 1 1.92-4.95 4.7 4.7 0 0 1 3.57-1.33 7.6 7.6 0 0 1 5.78 2.76 9 9 0 0 1 1.58 2.7q-2.2-.21-2.96.87c-1.1 1.57.6 4.61 1.42 6.08.15.27.28.5.32.6a5 5 0 0 0 .86 1.39l.2.27c-.43.13-1.23.42-1.16 1.9-.06.73-.48 4.2-.69 5.42-.28 1.62-.87 2.22-2.55 2.58Zm7.24-8.29a6 6 0 0 1-1.9.4 2.4 2.4 0 0 1-1.33-.17c-.05-.92.3-1 .66-1.12q.1 0 .16-.05l.1.08q.99.64 3.4.14h.02a4 4 0 0 1-1.12.72Z" />
+                                </Canvas>
+                            </Viewbox>
+
+                            <!-- SQLite feather (vscode-icons:file-type-sqlite) -->
+                            <Viewbox Width="16"
+                                     Height="16"
+                                     Stretch="Uniform"
+                                     IsVisible="{Binding IsActiveSqlite}">
+                                <Canvas Width="32" Height="32">
+                                    <Path Fill="#0F80CC"
+                                          Data="F1 M23.192 3.242H5.623a2.147 2.147 0 0 0-2.141 2.141v19.376A2.147 2.147 0 0 0 5.623 26.9h11.572c-.132-5.758 1.835-16.932 5.997-23.658" />
+                                    <Path Data="F1 M22.554 3.867H5.623a1.52 1.52 0 0 0-1.516 1.516v17.962a42 42 0 0 1 13.569-2.684 123.6 123.6 0 0 1 4.878-16.794">
+                                        <Path.Fill>
+                                            <LinearGradientBrush StartPoint="13.31,4.31" EndPoint="13.31,22.31">
+                                                <GradientStop Offset="0" Color="#97D9F6" />
+                                                <GradientStop Offset="0.92" Color="#0F80CC" />
+                                                <GradientStop Offset="1" Color="#0F80CC" />
+                                            </LinearGradientBrush>
+                                        </Path.Fill>
+                                    </Path>
+                                    <Path Fill="#003B57"
+                                          Data="F1 M27.29 2.608c-1.2-1.073-2.66-.642-4.1.634q-.32.286-.638.625A25.4 25.4 0 0 0 17.1 15a10 10 0 0 1 .634 1.822c.036.14.069.272.1.384.062.265.1.437.1.437s-.022-.083-.113-.346l-.059-.17-.038-.094c-.16-.373-.6-1.16-.8-1.5-.167.493-.315.954-.438 1.371a12 12 0 0 1 .908 2.8s-.03-.115-.171-.515a19 19 0 0 0-.9-1.708 4 4 0 0 0-.264 1.724 6 6 0 0 1 .493 1.383c.334 1.283.566 2.846.566 2.846l.02.263a26 26 0 0 0 .065 3.205 11.4 11.4 0 0 0 .584 3.1l.18-.1a13.9 13.9 0 0 1-.478-4.628 35.3 35.3 0 0 1 1.938-9.688c2.01-5.308 4.8-9.568 7.35-11.6-2.326 2.1-5.474 8.9-6.417 11.418a45.7 45.7 0 0 0-2.254 8A6.2 6.2 0 0 1 21.39 20s1.233-1.521 2.674-3.693a26 26 0 0 0-2.755.733c-.7.294-.889.394-.889.394a24 24 0 0 1 4.215-2.007c2.676-4.215 5.592-10.2 2.656-12.824" />
+                                </Canvas>
+                            </Viewbox>
+
+                            <!-- Offline plug icon -->
+                            <Path Width="14"
+                                  Height="14"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  StrokeThickness="1.5"
+                                  IsVisible="{Binding !HasActiveConnection}"
+                                  Data="M9,4 V8 M15,4 V8 M7,8 H17 V11 C17,13.76 14.76,16 12,16 C9.24,16 7,13.76 7,11 V8 Z M12,16 V20" />
+
+                            <TextBlock Text="{Binding QuickConnectionLabel}"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       MaxWidth="160"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+
+                            <Path Width="9"
+                                  Height="5"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  StrokeThickness="1.6"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  Data="M1,1 L5,5 L9,1"
+                                  VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Breadcrumb Slash -->
+                    <TextBlock Text="/"
+                               FontSize="14"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Opacity="0.55"
+                               IsVisible="{Binding HasActiveConnection}"
+                               VerticalAlignment="Center"
+                               Margin="1,0" />
+
+                    <!-- Database Picker -->
+                    <Button x:Name="DatabasePickerButton"
+                            Classes="quick-picker-btn"
+                            IsVisible="{Binding HasActiveConnection}"
+                            IsEnabled="{Binding !IsSwitchingDatabase}"
+                            ToolTip.Tip="Switch active database">
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedLeft"
+                                    Opened="OnDatabasePickerFlyoutOpened">
+                                <Border Width="270" Padding="4">
+                                    <StackPanel Spacing="6">
+                                        <TextBox x:Name="DatabaseQuickSearchBox"
+                                                 Classes="compact"
+                                                 Text="{Binding DatabaseFilter}"
+                                                 PlaceholderText="Filter databases..." />
+
+                                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel Spacing="2">
+                                                <ItemsControl ItemsSource="{Binding FilteredDatabases}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:DatabaseOptionViewModel">
+                                                            <Button Classes="flyout-item-btn" Click="OnQuickDatabaseItemClick">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                                    <Path Grid.Column="0"
+                                                                          Width="12"
+                                                                          Height="12"
+                                                                          Stretch="Uniform"
+                                                                          Fill="{DynamicResource TextSecondaryBrush}"
+                                                                          Data="M12,3 C7.58,3 4,4.34 4,6 V18 C4,19.66 7.58,21 12,21 C16.42,21 20,19.66 20,18 V6 C20,4.34 16.42,3 12,3 Z M12,5 C15.87,5 18,6.01 18,6.5 C18,6.99 15.87,8 12,8 C8.13,8 6,6.99 6,6.5 C6,6.01 8.13,5 12,5 Z" />
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding Name}"
+                                                                               FontSize="12.5"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="2"
+                                                                               Text="✓"
+                                                                               FontSize="12"
+                                                                               FontWeight="Bold"
+                                                                               Foreground="{DynamicResource AccentBrush}"
+                                                                               IsVisible="{Binding IsSelected}"
+                                                                               VerticalAlignment="Center" />
+                                                                </Grid>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+
+                                                <TextBlock Text="No databases available."
+                                                           FontSize="12"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Margin="8,6"
+                                                           IsVisible="{Binding !HasFilteredDatabases}" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+
+                                        <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                                        <Button Classes="flyout-item-btn" Click="OnQuickRefreshDatabasesClick">
+                                            <TextBlock Text="↻ Refresh databases" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Button>
+                                        <Button Classes="flyout-item-btn" Click="OnQuickBackupActiveDbClick">
+                                            <TextBlock Text="Backup Database..." FontSize="12" />
+                                        </Button>
+                                        <Button Classes="flyout-item-btn" Click="OnQuickCopyActiveDbClick">
+                                            <TextBlock Text="Copy Database..." FontSize="12" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </Flyout>
+                        </Button.Flyout>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding QuickDatabaseLabel}"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Classes.db-prompt="{Binding IsDatabasePromptState}"
+                                       MaxWidth="180"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <Path Width="9"
+                                  Height="5"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  StrokeThickness="1.6"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  IsVisible="{Binding SupportsDatabaseSwitching}"
+                                  Data="M1,1 L5,5 L9,1"
+                                  VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Refresh Databases & Schema -->
+                    <Button Classes="quick-icon-btn"
+                            Command="{Binding RefreshConnectionContextCommand}"
+                            IsVisible="{Binding HasActiveConnection}"
+                            ToolTip.Tip="Refresh databases &amp; schema">
+                        <Path Width="14"
+                              Height="14"
+                              Stretch="Uniform"
+                              Stroke="{DynamicResource TextSecondaryBrush}"
+                              StrokeThickness="1.6"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round"
+                              Data="M13.5,8 A5.5,5.5 0 1 1 12,4.1 M12.5,2 V5.2 H9.3" />
+                    </Button>
+
+                    <!-- Access Mode Pill -->
+                    <Button x:Name="AccessModePickerButton"
+                            Classes="quick-mode-btn"
+                            Classes.mode-readonly="{Binding IsModeReadOnly}"
+                            Classes.mode-readwrite="{Binding IsModeReadWrite}"
+                            Classes.mode-full="{Binding IsModeFull}"
+                            IsVisible="{Binding HasActiveConnection}"
+                            Margin="2,0,0,0"
+                            ToolTip.Tip="Switch connection access mode">
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedLeft">
+                                <Border Width="250" Padding="4">
+                                    <StackPanel Spacing="2">
+                                        <Button Classes="flyout-item-btn" Click="OnQuickAccessModeReadOnlyClick">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Grid.Column="0" Spacing="1">
+                                                    <TextBlock Text="Read-only" FontSize="12.5" FontWeight="SemiBold" />
+                                                    <TextBlock Text="Blocks writes, edits, and DDL" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="✓" FontSize="12" FontWeight="Bold"
+                                                           Foreground="{DynamicResource AccentBrush}"
+                                                           IsVisible="{Binding IsModeReadOnly}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+
+                                        <Button Classes="flyout-item-btn" Click="OnQuickAccessModeReadWriteClick">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Grid.Column="0" Spacing="1">
+                                                    <TextBlock Text="Read-write" FontSize="12.5" FontWeight="SemiBold" />
+                                                    <TextBlock Text="Allows edits; confirms destructive SQL" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="✓" FontSize="12" FontWeight="Bold"
+                                                           Foreground="{DynamicResource AccentBrush}"
+                                                           IsVisible="{Binding IsModeReadWrite}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+
+                                        <Button Classes="flyout-item-btn" Click="OnQuickAccessModeFullClick">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Grid.Column="0" Spacing="1">
+                                                    <TextBlock Text="Full access" FontSize="12.5" FontWeight="SemiBold" />
+                                                    <TextBlock Text="Runs all statements without prompts" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="✓" FontSize="12" FontWeight="Bold"
+                                                           Foreground="{DynamicResource AccentBrush}"
+                                                           IsVisible="{Binding IsModeFull}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </Flyout>
+                        </Button.Flyout>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <!-- Lock icon (Read-only) -->
+                            <Path Width="12"
+                                  Height="13"
+                                  Stretch="Uniform"
+                                  Stroke="#60A5FA"
+                                  StrokeThickness="1.5"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  IsVisible="{Binding IsModeReadOnly}"
+                                  Data="M4,6 V4.5 A3,3 0 0 1 10,4.5 V6 M3,6 H11 V12 H3 Z" />
+
+                            <!-- Pencil icon (Read-write) -->
+                            <Path Width="12"
+                                  Height="12"
+                                  Stretch="Uniform"
+                                  Stroke="#EAB308"
+                                  StrokeThickness="1.5"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  IsVisible="{Binding IsModeReadWrite}"
+                                  Data="M9.5,2.5 L11.5,4.5 L4.5,11.5 H2.5 V9.5 Z" />
+
+                            <!-- Bolt icon (Full access) -->
+                            <Path Width="11"
+                                  Height="13"
+                                  Stretch="Uniform"
+                                  Stroke="#F87171"
+                                  StrokeThickness="1.5"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  IsVisible="{Binding IsModeFull}"
+                                  Data="M7,1 L2,8 H6.5 L5.5,13 L11,6 H6.5 Z" />
+
+                            <TextBlock Text="{Binding QuickAccessModeLabel}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+
+                            <Path Width="8"
+                                  Height="4.5"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                  StrokeThickness="1.5"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  Data="M1,1 L4.5,4.5 L8,1"
+                                  VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Environment Badge -->
+                    <Border Background="{Binding EnvironmentBannerBrush}"
+                            CornerRadius="4"
+                            Padding="6,2"
+                            Margin="4,0,0,0"
+                            IsVisible="{Binding HasActiveConnection}"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ActiveEnvironmentBadge}"
+                                   FontSize="10"
+                                   FontWeight="Bold"
+                                   Foreground="White" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="primary-btn"
+                            Content="+ Connection"
+                            Command="{Binding NewConnectionCommand}" />
+                    <Button Classes="toolbar-btn"
+                            Content="Demo DB"
+                            Command="{Binding CreateDemoDatabaseCommand}"
+                            ToolTip.Tip="Create a sample SQLite e-commerce database to test queries, joins, plans, and inline editing" />
+                    <Button x:Name="BackupCopyToolbarButton"
+                            Classes="toolbar-btn"
+                            Content="Backup / Copy ▾"
+                            ToolTip.Tip="Backup, restore, or copy databases between servers">
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedLeft">
+                                <Border Width="250" Padding="4">
+                                    <StackPanel Spacing="2">
+                                        <Button Classes="flyout-item-btn" Click="OnToolbarBackupClick">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Backup Database..." FontSize="12.5" FontWeight="SemiBold" />
+                                                <TextBlock Text="Export to .sql, .sql.gz, .dump, or .sqlite" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="flyout-item-btn" Click="OnToolbarRestoreClick">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Restore Backup..." FontSize="12.5" FontWeight="SemiBold" />
+                                                <TextBlock Text="Restore a backup file into a target DB" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="flyout-item-btn" Click="OnToolbarCopyDatabaseClick">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Copy Database Between Servers..." FontSize="12.5" FontWeight="SemiBold" />
+                                                <TextBlock Text="Stream schema &amp; data directly to another server" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button Classes="toolbar-btn"
+                            Content="+ Tab"
+                            Command="{Binding AddNewTabCommand}" />
+                    <Button Classes="toolbar-btn"
+                            Content="History"
+                            Command="{Binding ToggleHistoryDrawerCommand}" />
+                    <ComboBox ItemsSource="{Binding ThemeNames}"
+                              SelectedItem="{Binding SelectedThemeName}"
+                              MinWidth="125"
+                              ToolTip.Tip="Color Theme" />
+                    <Button Classes="toolbar-btn"
+                            Classes.active="{Binding IsSettingsOpen}"
+                            Content="Settings"
+                            Command="{Binding ToggleSettingsCommand}"
+                            ToolTip.Tip="Settings (Ctrl+,)" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Body -->
+        <Grid x:Name="MainBodyGrid" Grid.Row="2" ColumnDefinitions="280,4,*,Auto" IsVisible="{Binding !IsSettingsOpen}">
+            <!-- Left Sidebar: Connections + Schema Explorer -->
+            <Border x:Name="LeftSidebarBorder"
+                    Grid.Column="0"
+                    IsVisible="{Binding IsSidebarVisible}"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,0,1,0">
+                <Grid RowDefinitions="200,4,*">
+                    <!-- Saved Connections -->
+                    <Grid Grid.Row="0" RowDefinitions="Auto,*" Margin="8,8,8,4">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,2,6">
+                            <TextBlock Text="CONNECTIONS"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Padding="6,2"
+                                    FontSize="11"
+                                    Content="+"
+                                    Command="{Binding NewConnectionCommand}" />
+                        </Grid>
+
+                        <ListBox Grid.Row="1"
+                                 x:Name="ConnectionsList"
+                                 ItemsSource="{Binding Connections}"
+                                 SelectedItem="{Binding SelectedConnection}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 DoubleTapped="OnConnectionDoubleTapped">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ConnectionItemViewModel">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="2,2">
+                                        <Grid.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Connect" Click="OnConnectMenuClick" />
+                                                <MenuItem Header="Edit" Click="OnEditConnectionMenuClick" />
+                                                <Separator />
+                                                <MenuItem Header="Backup Database..." Click="OnConnectionBackupMenuClick" />
+                                                <MenuItem Header="Restore Backup..." Click="OnConnectionRestoreMenuClick" />
+                                                <MenuItem Header="Copy Database..." Click="OnConnectionCopyMenuClick" />
+                                                <Separator />
+                                                <MenuItem Header="Delete" Click="OnDeleteConnectionMenuClick" />
+                                            </ContextMenu>
+                                        </Grid.ContextMenu>
+
+                                        <Border Grid.Column="0"
+                                                Width="8"
+                                                Height="8"
+                                                CornerRadius="4"
+                                                Background="{Binding AccentBrush}"
+                                                VerticalAlignment="Center" />
+
+                                        <StackPanel Grid.Column="1" Spacing="1">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Endpoint}"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+
+                                        <Border Grid.Column="2"
+                                                Background="{DynamicResource PanelHeaderBgBrush}"
+                                                CornerRadius="3"
+                                                Padding="5,1"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding EngineBadge}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+
+                    <GridSplitter Grid.Row="1" ResizeDirection="Rows" Classes="thin-splitter" />
+
+                    <!-- Schema Explorer -->
+                    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*" Margin="8,6,8,8" RowSpacing="6">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="SCHEMA EXPLORER"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Padding="7,2"
+                                    FontSize="11"
+                                    Content="Refresh"
+                                    Command="{Binding RefreshSchemaCommand}"
+                                    IsEnabled="{Binding HasActiveConnection}" />
+                        </Grid>
+
+                        <TextBox Grid.Row="1"
+                                 Classes="compact"
+                                 Text="{Binding SchemaFilter}"
+                                 PlaceholderText="Filter tables or columns..." />
+
+                        <TreeView Grid.Row="2"
+                                  x:Name="SchemaTreeView"
+                                  ItemsSource="{Binding SchemaTree}"
+                                  Background="Transparent"
+                                  DoubleTapped="OnSchemaTreeDoubleTapped">
+                            <TreeView.ItemTemplate>
+                                <TreeDataTemplate x:DataType="vm:SchemaTreeNodeViewModel"
+                                                  ItemsSource="{Binding Children}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <StackPanel.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Connect to Database" Click="OnConnectDatabaseMenuClick" />
+                                                <MenuItem Header="Backup Database..." Click="OnSchemaBackupDatabaseMenuClick" />
+                                                <MenuItem Header="Copy Database..." Click="OnSchemaCopyDatabaseMenuClick" />
+                                                <Separator />
+                                                <MenuItem Header="Browse Table Data" Click="OnBrowseTableMenuClick" />
+                                                <MenuItem Header="New SELECT TOP 100" Click="OnSelectTop100MenuClick" />
+                                            </ContextMenu>
+                                        </StackPanel.ContextMenu>
+                                        <TextBlock Text="{Binding IconGlyph}" FontSize="12" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}" FontSize="12.5" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Subtitle}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </TreeDataTemplate>
+                            </TreeView.ItemTemplate>
+                        </TreeView>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <GridSplitter x:Name="LeftSidebarSplitter"
+                          Grid.Column="1"
+                          ResizeDirection="Columns"
+                          Classes="thin-splitter"
+                          IsVisible="{Binding IsSidebarVisible}" />
+
+            <!-- Center Workspace: Tabs + Editor + Results -->
+            <Grid Grid.Column="2" RowDefinitions="Auto,*">
+                <!-- Open Query Tabs -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource PanelHeaderBgBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="6,4,6,0">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <ListBox Classes="query-tabs"
+                                     SelectionMode="AlwaysSelected"
+                                     ItemsSource="{Binding Tabs}"
+                                     SelectedItem="{Binding ActiveTab, Mode=TwoWay}">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:QueryTabViewModel">
+                                        <StackPanel Orientation="Horizontal"
+                                                    Spacing="8"
+                                                    Background="Transparent"
+                                                    ToolTip.Tip="{Binding FilePathTooltip}"
+                                                    DoubleTapped="OnTabTitleDoubleTapped">
+                                            <StackPanel.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Rename" Command="{Binding BeginRenameCommand}" />
+                                                    <MenuItem Header="Open File Location" Command="{Binding RevealInExplorerCommand}" />
+                                                    <MenuItem Header="Copy File Path" Command="{Binding CopyFilePathCommand}" />
+                                                    <Separator />
+                                                    <MenuItem Header="Close Tab" Click="OnCloseTabMenuClick" />
+                                                </ContextMenu>
+                                            </StackPanel.ContextMenu>
+
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="12.5"
+                                                       VerticalAlignment="Center"
+                                                       IsVisible="{Binding !IsRenaming}" />
+
+                                            <TextBox Classes="compact"
+                                                     Text="{Binding RenameDraft, Mode=TwoWay}"
+                                                     IsVisible="{Binding IsRenaming}"
+                                                     MinWidth="90"
+                                                     MaxWidth="220"
+                                                     MinHeight="20"
+                                                     Padding="4,1"
+                                                     FontSize="12"
+                                                     VerticalAlignment="Center"
+                                                     PropertyChanged="OnTabRenameBoxPropertyChanged"
+                                                     KeyDown="OnTabRenameKeyDown"
+                                                     LostFocus="OnTabRenameLostFocus" />
+
+                                            <Button Content="×"
+                                                    Padding="4,0"
+                                                    FontSize="12"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CloseTabCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </ScrollViewer>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="4,0,0,4">
+                            <Button Classes="toolbar-btn"
+                                    Padding="7,2"
+                                    Command="{Binding OpenCurrentScopeScriptsFolderCommand}"
+                                    ToolTip.Tip="Open scripts folder for current database">
+                                <Path Width="14"
+                                      Height="12"
+                                      Stretch="Uniform"
+                                      Stroke="{DynamicResource TextSecondaryBrush}"
+                                      StrokeThickness="1.5"
+                                      StrokeLineCap="Round"
+                                      StrokeJoin="Round"
+                                      Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z" />
+                            </Button>
+                            <Button Classes="toolbar-btn"
+                                    Content="+"
+                                    Padding="8,2"
+                                    Command="{Binding AddNewTabCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Active Tab Content -->
+                <Grid Grid.Row="1"
+                      DataContext="{Binding ActiveTab}"
+                      x:DataType="vm:QueryTabViewModel"
+                      RowDefinitions="Auto,2*,4,3*">
+                    <!-- Query Action Bar -->
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource SurfaceBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="10,6">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                                <Button Classes="primary-btn"
+                                        Content="▶ Run"
+                                        Command="{Binding ExecuteCurrentCommand}"
+                                        IsEnabled="{Binding !IsRunning}"
+                                        ToolTip.Tip="Execute statement at caret or selection (Ctrl+Enter / F5)" />
+                                <Button Classes="toolbar-btn"
+                                        Content="▶▶ Run All"
+                                        Command="{Binding ExecuteAllCommand}"
+                                        IsEnabled="{Binding !IsRunning}"
+                                        ToolTip.Tip="Execute all statements (Ctrl+Shift+Enter)" />
+                                <Button Classes="toolbar-btn"
+                                        Content="Explain"
+                                        Command="{Binding ExplainCommand}"
+                                        IsEnabled="{Binding !IsRunning}"
+                                        ToolTip.Tip="Show query execution plan (Ctrl+E)" />
+                                <Button Classes="toolbar-btn"
+                                        Content="Analyze"
+                                        Command="{Binding ExplainAnalyzeCommand}"
+                                        IsEnabled="{Binding !IsRunning}"
+                                        ToolTip.Tip="Execute and analyze query plan" />
+                                <Button Classes="toolbar-btn"
+                                        Content="Format"
+                                        Command="{Binding FormatSqlCommand}"
+                                        ToolTip.Tip="Format SQL (Ctrl+Shift+F)" />
+                                <Button Classes="danger-btn"
+                                        Content="Cancel"
+                                        Command="{Binding CancelExecutionCommand}"
+                                        IsVisible="{Binding IsRunning}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding StatusSummary}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Limit:"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <TextBox Classes="compact"
+                                             Width="68"
+                                             Text="{Binding RowLimit}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- SQL Editor (AvaloniaEdit) -->
+                    <controls:SqlCodeEditor Grid.Row="1"
+                                            x:Name="SqlEditor"
+                                            SqlText="{Binding SqlText, Mode=TwoWay}"
+                                            SelectedSqlText="{Binding SelectedSqlText, Mode=TwoWay}"
+                                            CaretOffset="{Binding CaretOffset, Mode=TwoWay}"
+                                            Schema="{Binding ActiveSchema}"
+                                            EditorFontFamily="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditorFontFamily}"
+                                            EditorFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditorFontSize}"
+                                            ExecuteCurrentCommand="{Binding ExecuteCurrentCommand}"
+                                            ExecuteStatementCommand="{Binding ExecuteStatementCommand}"
+                                            ExecuteAllCommand="{Binding ExecuteAllCommand}"
+                                            ExplainCommand="{Binding ExplainCommand}"
+                                            FormatCommand="{Binding FormatSqlCommand}"
+                                            IsRunning="{Binding IsRunning}" />
+
+                    <GridSplitter Grid.Row="2" ResizeDirection="Rows" Classes="thin-splitter" />
+
+                    <!-- Results / Execution Plan / Messages -->
+                    <Grid Grid.Row="3" RowDefinitions="Auto,*">
+                        <!-- Table Browse Filter + Inline Edit + Export Toolbar -->
+                        <Border Grid.Row="0"
+                                Background="{DynamicResource PanelHeaderBgBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="8,5">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <!-- Browse Paging & Filter -->
+                                <StackPanel Grid.Column="0"
+                                            Orientation="Horizontal"
+                                            Spacing="6"
+                                            IsVisible="{Binding IsBrowsingTable}">
+                                    <Button Classes="toolbar-btn"
+                                            Content="◀ Prev"
+                                            Padding="8,3"
+                                            Command="{Binding PreviousPageCommand}"
+                                            IsEnabled="{Binding CanGoPreviousPage}" />
+                                    <TextBlock Text="{Binding PageInfoText}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <Button Classes="toolbar-btn"
+                                            Content="Next ▶"
+                                            Padding="8,3"
+                                            Command="{Binding NextPageCommand}"
+                                            IsEnabled="{Binding CanGoNextPage}" />
+                                    <TextBox Classes="compact"
+                                             Width="220"
+                                             Text="{Binding WhereFilter}"
+                                             PlaceholderText="WHERE filter (e.g. status = 'paid')" />
+                                    <Button Classes="toolbar-btn"
+                                            Content="Filter"
+                                            Padding="8,3"
+                                            Command="{Binding ApplyTableFilterCommand}" />
+                                </StackPanel>
+
+                                <!-- Inline Edits & Export -->
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <Border Background="{DynamicResource SurfaceBgBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="7,2"
+                                            VerticalAlignment="Center"
+                                            IsVisible="{Binding ShowReadOnlyIndicator}"
+                                            ToolTip.Tip="{Binding EditStatusTooltip}">
+                                        <TextBlock Text="Read-only"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="6"
+                                                IsVisible="{Binding IsResultEditable}">
+                                        <Border Background="{DynamicResource SurfaceBgBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="7,2"
+                                                VerticalAlignment="Center"
+                                                ToolTip.Tip="Double-click a cell or press F2 / Enter to edit">
+                                            <TextBlock Text="{Binding EditableTableBadge}"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Border>
+                                        <Button Classes="toolbar-btn"
+                                                Content="+ Add Row"
+                                                Padding="8,3"
+                                                Command="{Binding AddNewRowCommand}" />
+                                        <Button Classes="primary-btn"
+                                                Content="{Binding PendingChangesCount, StringFormat='Preview &amp; Apply ({0})'}"
+                                                Padding="9,3"
+                                                Command="{Binding PreviewAndApplyEditsCommand}"
+                                                IsVisible="{Binding HasPendingChanges}" />
+                                        <Button Classes="toolbar-btn"
+                                                Content="Discard"
+                                                Padding="8,3"
+                                                Command="{Binding DiscardEditsCommand}"
+                                                IsVisible="{Binding HasPendingChanges}" />
+                                    </StackPanel>
+
+                                    <Button Classes="toolbar-btn" Content="CSV" Padding="7,3" Command="{Binding ExportCsvCommand}" ToolTip.Tip="Export results to CSV file" />
+                                    <Button Classes="toolbar-btn" Content="JSON" Padding="7,3" Command="{Binding ExportJsonCommand}" ToolTip.Tip="Export results to JSON file" />
+                                    <Button Classes="toolbar-btn" Content="SQL" Padding="7,3" Command="{Binding ExportSqlCommand}" ToolTip.Tip="Export results as SQL INSERT statements" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <TabControl Grid.Row="1"
+                                    SelectedIndex="{Binding ResultSubTabIndex, Mode=TwoWay}"
+                                    Padding="0">
+                            <TabItem Header="Results">
+                                <Grid RowDefinitions="Auto,*">
+                                    <Border Grid.Row="0"
+                                            Background="{DynamicResource SurfaceBgBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="8,4">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <StackPanel Grid.Column="0"
+                                                        Orientation="Horizontal"
+                                                        Spacing="4"
+                                                        VerticalAlignment="Center">
+                                                <Button Classes="result-view-btn"
+                                                        Classes.active="{Binding IsTableResultView}"
+                                                        Content="Table"
+                                                        Command="{Binding ShowTableResultViewCommand}"
+                                                        ToolTip.Tip="View results as table" />
+                                                <Button Classes="result-view-btn"
+                                                        Classes.active="{Binding IsJsonResultView}"
+                                                        Content="JSON"
+                                                        Command="{Binding ShowJsonResultViewCommand}"
+                                                        ToolTip.Tip="View results as formatted JSON" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="2"
+                                                        Orientation="Horizontal"
+                                                        Spacing="6"
+                                                        VerticalAlignment="Center"
+                                                        IsVisible="{Binding IsJsonResultView}">
+                                                <Button Classes="toolbar-btn"
+                                                        Classes.active="{Binding JsonWordWrap}"
+                                                        Content="Wrap"
+                                                        Padding="7,2"
+                                                        FontSize="11.5"
+                                                        Command="{Binding ToggleJsonWordWrapCommand}"
+                                                        ToolTip.Tip="Toggle word wrap in JSON view" />
+                                                <Button Classes="toolbar-btn"
+                                                        Content="Copy JSON"
+                                                        Padding="7,2"
+                                                        FontSize="11.5"
+                                                        Command="{Binding CopyJsonCommand}"
+                                                        IsEnabled="{Binding CanCopyJson}"
+                                                        ToolTip.Tip="Copy formatted JSON to clipboard" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <controls:VirtualizedResultGrid Grid.Row="1"
+                                                                    x:Name="ResultGrid"
+                                                                    IsVisible="{Binding IsTableResultView}"
+                                                                    Result="{Binding Result}"
+                                                                    IsEditable="{Binding IsResultEditable}"
+                                                                    SortColumn="{Binding SortColumn}"
+                                                                    SortColumnIndex="{Binding SortColumnIndex}"
+                                                                    SortDescending="{Binding SortDescending}"
+                                                                    IsServerSorted="{Binding IsBrowsingTable}"
+                                                                    EditVersion="{Binding EditVersion}"
+                                                                    GridFontFamily="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ResultGridFontFamily}"
+                                                                    GridFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ResultGridFontSize}"
+                                                                    CsvExportOptions="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CsvExportOptions}" />
+
+                                    <controls:JsonResultViewer Grid.Row="1"
+                                                               x:Name="JsonResultViewer"
+                                                               IsVisible="{Binding IsJsonResultView}"
+                                                               JsonText="{Binding JsonResultText}"
+                                                               HasResult="{Binding HasJsonResult}"
+                                                               IsGenerating="{Binding IsGeneratingJson}"
+                                                               WordWrap="{Binding JsonWordWrap}"
+                                                               ViewerFontFamily="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).JsonEditorFontFamily}"
+                                                               ViewerFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).JsonEditorFontSize}" />
+                                </Grid>
+                            </TabItem>
+
+                            <TabItem Header="Execution Plan">
+                                <Grid ColumnDefinitions="2*,4,*" Margin="4">
+                                    <TreeView Grid.Column="0" ItemsSource="{Binding PlanNodes}">
+                                        <TreeView.ItemTemplate>
+                                            <TreeDataTemplate x:DataType="vm:ExecutionPlanNodeViewModel"
+                                                              ItemsSource="{Binding Children}">
+                                                <StackPanel Spacing="2" Margin="0,2">
+                                                    <TextBlock Text="{Binding Title}"
+                                                               FontFamily="Cascadia Code, Consolas, monospace"
+                                                               FontSize="12.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <TextBlock Text="{Binding Detail}"
+                                                               FontSize="11.5"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                               IsVisible="{Binding HasDetail}" />
+                                                </StackPanel>
+                                            </TreeDataTemplate>
+                                        </TreeView.ItemTemplate>
+                                    </TreeView>
+
+                                    <GridSplitter Grid.Column="1" ResizeDirection="Columns" Classes="thin-splitter" />
+
+                                    <TextBox Grid.Column="2"
+                                             Text="{Binding PlanRawText}"
+                                             IsReadOnly="True"
+                                             AcceptsReturn="True"
+                                             FontFamily="Cascadia Code, Consolas, monospace"
+                                             FontSize="11.5"
+                                             Background="{DynamicResource EditorBgBrush}" />
+                                </Grid>
+                            </TabItem>
+
+                            <TabItem Header="Messages">
+                                <TextBox Text="{Binding MessagesText}"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         FontFamily="Cascadia Code, Consolas, monospace"
+                                         FontSize="12.5"
+                                         Background="{DynamicResource EditorBgBrush}"
+                                         BorderThickness="0"
+                                         Padding="10" />
+                            </TabItem>
+                        </TabControl>
+                    </Grid>
+                </Grid>
+            </Grid>
+
+            <!-- Right Query History Drawer -->
+            <Border Grid.Column="3"
+                    Width="310"
+                    IsVisible="{Binding ShowHistoryDrawer}"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1,0,0,0"
+                    Padding="8">
+                <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+                    <TextBlock Grid.Row="0"
+                               Text="QUERY HISTORY"
+                               FontSize="11"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBox Grid.Row="1"
+                             Classes="compact"
+                             Text="{Binding HistoryFilter}"
+                             PlaceholderText="Search history..." />
+                    <ListBox Grid.Row="2"
+                             x:Name="HistoryList"
+                             ItemsSource="{Binding FilteredHistory}"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             DoubleTapped="OnHistoryDoubleTapped">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="models:QueryHistoryEntry">
+                                <Border Background="{DynamicResource SurfaceBgBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="5"
+                                        Padding="8,6"
+                                        Margin="0,2">
+                                    <StackPanel Spacing="3">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding ConnectionName}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrush}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding DurationMs, StringFormat='{}{0:0.#} ms'}"
+                                                       FontSize="10.5"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding Sql}"
+                                                   FontFamily="Cascadia Code, Consolas, monospace"
+                                                   FontSize="11.5"
+                                                   MaxLines="3"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Settings Page Overlay -->
+        <views:SettingsView Grid.Row="2"
+                            DataContext="{Binding Settings}"
+                            IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsSettingsOpen}" />
+
+        <!-- Bottom Status Bar -->
+        <Border Grid.Row="3"
+                Background="{DynamicResource PanelHeaderBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,4">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding GlobalStatus}"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBlock Grid.Column="1"
+                           Text="Ctrl+Enter: Run  |  Ctrl+Space: Autocomplete  |  F2 / Double-click cell: Edit"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

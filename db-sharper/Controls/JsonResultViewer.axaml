@@ -1,0 +1,38 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+             xmlns:local="using:DbSharper.Controls"
+             x:Class="DbSharper.Controls.JsonResultViewer"
+             x:DataType="local:JsonResultViewer">
+    <Grid Background="{DynamicResource EditorBgBrush}">
+        <ae:TextEditor x:Name="Editor"
+                       IsReadOnly="True"
+                       ShowLineNumbers="True"
+                       WordWrap="False"
+                       Padding="8,6"
+                       Background="Transparent"
+                       Foreground="{DynamicResource EditorFgBrush}"
+                       HorizontalScrollBarVisibility="Auto"
+                       VerticalScrollBarVisibility="Auto" />
+
+        <TextBlock x:Name="EmptyStateText"
+                   Text="No tabular results to display as JSON."
+                   FontSize="12.5"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   IsHitTestVisible="False"
+                   IsVisible="True" />
+
+        <Border x:Name="LoadingOverlay"
+                Background="{DynamicResource EditorBgBrush}"
+                IsVisible="False"
+                IsHitTestVisible="False">
+            <TextBlock Text="Formatting JSON..."
+                       FontSize="12.5"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center" />
+        </Border>
+    </Grid>
+</UserControl>

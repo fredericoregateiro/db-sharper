@@ -1,0 +1,1025 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using Avalonia.Media;
+using Avalonia.Styling;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DbSharper.Core.Export;
+using DbSharper.Core.Models;
+using DbSharper.Core.Transfer;
+using DbSharper.Theming;
+
+namespace DbSharper.ViewModels;
+
+public enum SettingsCategory
+{
+    Appearance,
+    Editor,
+    JsonEditor,
+    ResultsGrid,
+    CsvExport,
+    Scripts,
+    BackupTools,
+    Connections
+}
+
+public partial class CliToolEntryViewModel : ObservableObject
+{
+    private readonly Action<string, string?> _onPathUpdated;
+    private readonly Func<string, Task<string?>> _browseAsync;
+    private bool _isSyncing;
+
+    public string ToolKey { get; }
+    public string DisplayName { get; }
+
+    [ObservableProperty]
+    public partial string CustomPath { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsAvailable { get; set; }
+
+    [ObservableProperty]
+    public partial string ResolvedPathText { get; set; } = "Not detected";
+
+    [ObservableProperty]
+    public partial string VersionText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string StatusBadge { get; set; } = "Not Found";
+
+    public bool HasVersionText => !string.IsNullOrWhiteSpace(VersionText);
+    public bool HasCustomPath => !string.IsNullOrWhiteSpace(CustomPath);
+
+    public CliToolEntryViewModel(
+        string toolKey,
+        string displayName,
+        Action<string, string?> onPathUpdated,
+        Func<string, Task<string?>> browseAsync)
+    {
+        ToolKey = toolKey;
+        DisplayName = displayName;
+        _onPathUpdated = onPathUpdated;
+        _browseAsync = browseAsync;
+    }
+
+    partial void OnCustomPathChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasCustomPath));
+        if (!_isSyncing)
+            _onPathUpdated(ToolKey, string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    partial void OnVersionTextChanged(string value) => OnPropertyChanged(nameof(HasVersionText));
+
+    public void UpdateStatus(CliToolStatus status, string? configuredCustomPath)
+    {
+        _isSyncing = true;
+        try
+        {
+            CustomPath = configuredCustomPath ?? string.Empty;
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        IsAvailable = status.IsAvailable;
+        StatusBadge = status.IsAvailable ? (status.IsCustomPath ? "Custom" : "Detected") : "Not Found";
+        ResolvedPathText = status.ResolvedPath ?? "Not found on PATH or standard install folders";
+        VersionText = status.Version ?? string.Empty;
+    }
+
+    [RelayCommand]
+    private async Task BrowseAsync()
+    {
+        var picked = await _browseAsync(DisplayName);
+        if (!string.IsNullOrWhiteSpace(picked))
+            CustomPath = picked;
+    }
+
+    [RelayCommand]
+    private void ResetToAuto()
+    {
+        CustomPath = string.Empty;
+    }
+}
+
+public sealed record CsvSeparatorOption(string Label, string? Value, bool IsCustom = false)
+{
+    public override string ToString() => Label;
+}
+
+public sealed record CsvEncodingOption(string Label, CsvEncoding Value, string ShortLabel)
+{
+    public override string ToString() => Label;
+}
+
+public partial class ThemeOptionViewModel : ObservableObject
+{
+    public string Name { get; }
+    public bool IsDark { get; }
+    public string VariantBadge => IsDark ? "Dark" : "Light";
+
+    public IBrush AppBgBrush { get; }
+    public IBrush SurfaceBgBrush { get; }
+    public IBrush BorderBrush { get; }
+    public IBrush AccentBrush { get; }
+    public IBrush TextPrimaryBrush { get; }
+    public IBrush KeywordBrush { get; }
+    public IBrush StringBrush { get; }
+    public IBrush FunctionBrush { get; }
+
+    [ObservableProperty]
+    public partial bool IsSelected { get; set; }
+
+    public ThemeOptionViewModel(ThemePalette palette, bool isSelected)
+    {
+        Name = palette.Name;
+        IsDark = palette.BaseVariant == ThemeVariant.Dark;
+        IsSelected = isSelected;
+
+        AppBgBrush = new SolidColorBrush(palette.AppBg);
+        SurfaceBgBrush = new SolidColorBrush(palette.SurfaceBg);
+        BorderBrush = new SolidColorBrush(palette.BorderSubtle);
+        AccentBrush = new SolidColorBrush(palette.Accent);
+        TextPrimaryBrush = new SolidColorBrush(palette.TextPrimary);
+        KeywordBrush = new SolidColorBrush(palette.SqlKeyword);
+        StringBrush = new SolidColorBrush(palette.SqlString);
+        FunctionBrush = new SolidColorBrush(palette.SqlFunction);
+    }
+}
+
+public partial class SettingsViewModel : ObservableObject
+{
+    private readonly MainWindowViewModel _main;
+    private bool _isSyncingCsvOptions;
+
+    private static readonly QueryResult SampleCsvPreviewResult = new()
+    {
+        Columns =
+        [
+            new QueryColumn { Name = "id", DataTypeName = "INT", Ordinal = 0 },
+            new QueryColumn { Name = "customer_name", DataTypeName = "VARCHAR(120)", Ordinal = 1 },
+            new QueryColumn { Name = "city", DataTypeName = "TEXT", Ordinal = 2 },
+            new QueryColumn { Name = "notes", DataTypeName = "TEXT", Ordinal = 3 },
+            new QueryColumn { Name = "total_amount", DataTypeName = "DECIMAL(10,2)", Ordinal = 4 }
+        ],
+        Rows =
+        [
+            [1042, "Ada Lovelace", "São Paulo", "VIP, priority; \"fast\"", 249.50m],
+            [1043, "Grace Hopper", "Lisboa", string.Empty, 120.00m],
+            [1044, "Alan Turing", "London", null, 85.25m]
+        ]
+    };
+
+    [ObservableProperty]
+    public partial SettingsCategory SelectedCategory { get; set; } = SettingsCategory.Appearance;
+
+    [ObservableProperty]
+    public partial string ConnectionFilter { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ConnectionStatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsConnectionStatusError { get; set; }
+
+    [ObservableProperty]
+    public partial CsvSeparatorOption? SelectedCsvSeparatorOption { get; set; }
+
+    [ObservableProperty]
+    public partial string CustomCsvSeparatorText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string CsvSeparatorValidationMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial CsvEncodingOption? SelectedCsvEncodingOption { get; set; }
+
+    [ObservableProperty]
+    public partial string ScriptsDirectoryStatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsScriptsDirectoryStatusError { get; set; }
+
+    public bool IsAppearanceSelected => SelectedCategory == SettingsCategory.Appearance;
+    public bool IsEditorSelected => SelectedCategory == SettingsCategory.Editor;
+    public bool IsJsonEditorSelected => SelectedCategory == SettingsCategory.JsonEditor;
+    public bool IsResultsGridSelected => SelectedCategory == SettingsCategory.ResultsGrid;
+    public bool IsCsvExportSelected => SelectedCategory == SettingsCategory.CsvExport;
+    public bool IsScriptsSelected => SelectedCategory == SettingsCategory.Scripts;
+    public bool IsBackupToolsSelected => SelectedCategory == SettingsCategory.BackupTools;
+    public bool IsConnectionsSelected => SelectedCategory == SettingsCategory.Connections;
+
+    public string EffectiveBackupDirectory => _main.EffectiveBackupDirectory;
+    public bool IsCustomBackupDirectory => _main.IsCustomBackupDirectory;
+    public string BackupDirectoryBadge => IsCustomBackupDirectory ? "Custom" : "Default";
+    public ObservableCollection<CliToolEntryViewModel> CliToolsList { get; } = [];
+
+    public string EffectiveScriptsDirectory => _main.EffectiveScriptsDirectory;
+    public string DefaultScriptsDirectory => _main.Storage.DefaultScriptsDirectory;
+    public bool IsCustomScriptsDirectory => _main.IsCustomScriptsDirectory;
+    public string ScriptsDirectoryBadge => IsCustomScriptsDirectory ? "Custom" : "Default";
+    public bool HasScriptsDirectoryStatus => !string.IsNullOrWhiteSpace(ScriptsDirectoryStatusMessage);
+
+    public bool IsCustomCsvSeparator => SelectedCsvSeparatorOption?.IsCustom == true;
+    public bool HasCsvSeparatorValidationMessage => !string.IsNullOrWhiteSpace(CsvSeparatorValidationMessage);
+
+    public IReadOnlyList<CsvSeparatorOption> CsvSeparatorOptions { get; } =
+    [
+        new("Comma (,)", ","),
+        new("Semicolon (;)", ";"),
+        new("Tab (\\t)", "\t"),
+        new("Pipe (|)", "|"),
+        new("Custom...", null, IsCustom: true)
+    ];
+
+    public IReadOnlyList<CsvEncodingOption> CsvEncodingOptions { get; } =
+    [
+        new("UTF-8 (no BOM)", CsvEncoding.Utf8, "UTF-8"),
+        new("UTF-8 with BOM (Excel compatible)", CsvEncoding.Utf8Bom, "UTF-8 BOM"),
+        new("ISO-8859-1 (Latin-1)", CsvEncoding.Iso88591, "ISO-8859-1"),
+        new("Windows-1252 (ANSI / Western European)", CsvEncoding.Windows1252, "Windows-1252"),
+        new("UTF-16 LE", CsvEncoding.Utf16Le, "UTF-16 LE")
+    ];
+
+    public ObservableCollection<ThemeOptionViewModel> Themes { get; } = [];
+    public ObservableCollection<ConnectionItemViewModel> FilteredConnections { get; } = [];
+
+    public IReadOnlyList<string> AvailableFontFamilies { get; }
+    public IReadOnlyList<string> RecommendedFonts => FontHelper.RecommendedFonts;
+
+    public double MinFontSize => AppSettings.MinFontSize;
+    public double MaxFontSize => AppSettings.MaxFontSize;
+    public decimal MinFontSizeDecimal => (decimal)AppSettings.MinFontSize;
+    public decimal MaxFontSizeDecimal => (decimal)AppSettings.MaxFontSize;
+
+    public string EditorFontFamilyName
+    {
+        get => _main.EditorFontFamilyName;
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !string.Equals(_main.EditorFontFamilyName, value, StringComparison.Ordinal))
+            {
+                _main.EditorFontFamilyName = value.Trim();
+            }
+        }
+    }
+
+    public double EditorFontSize
+    {
+        get => _main.EditorFontSize;
+        set
+        {
+            var clamped = Math.Round(Math.Clamp(value, AppSettings.MinFontSize, AppSettings.MaxFontSize), 1);
+            if (Math.Abs(_main.EditorFontSize - clamped) > 0.001)
+            {
+                _main.EditorFontSize = clamped;
+            }
+        }
+    }
+
+    public decimal? EditorFontSizeDecimal
+    {
+        get => (decimal)EditorFontSize;
+        set
+        {
+            if (value.HasValue)
+                EditorFontSize = (double)value.Value;
+        }
+    }
+
+    public FontFamily EditorPreviewFontFamily => _main.EditorFontFamily;
+
+    public string JsonEditorFontFamilyName
+    {
+        get => _main.JsonEditorFontFamilyName;
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !string.Equals(_main.JsonEditorFontFamilyName, value, StringComparison.Ordinal))
+            {
+                _main.JsonEditorFontFamilyName = value.Trim();
+            }
+        }
+    }
+
+    public double JsonEditorFontSize
+    {
+        get => _main.JsonEditorFontSize;
+        set
+        {
+            var clamped = Math.Round(Math.Clamp(value, AppSettings.MinFontSize, AppSettings.MaxFontSize), 1);
+            if (Math.Abs(_main.JsonEditorFontSize - clamped) > 0.001)
+            {
+                _main.JsonEditorFontSize = clamped;
+            }
+        }
+    }
+
+    public decimal? JsonEditorFontSizeDecimal
+    {
+        get => (decimal)JsonEditorFontSize;
+        set
+        {
+            if (value.HasValue)
+                JsonEditorFontSize = (double)value.Value;
+        }
+    }
+
+    public FontFamily JsonEditorPreviewFontFamily => _main.JsonEditorFontFamily;
+
+    public bool CsvQuoteTextColumns
+    {
+        get => _main.CsvQuoteTextColumns;
+        set
+        {
+            if (_main.CsvQuoteTextColumns != value)
+                _main.CsvQuoteTextColumns = value;
+        }
+    }
+
+    public string LiveCsvPreview
+    {
+        get
+        {
+            using var sw = new StringWriter();
+            DataExporter.ExportCsv(SampleCsvPreviewResult, sw, _main.CsvExportOptions);
+            return sw.ToString().TrimEnd('\r', '\n');
+        }
+    }
+
+    public string LiveCsvPreviewSummary
+    {
+        get
+        {
+            var encodingShort = CsvEncodingOptions.FirstOrDefault(e => e.Value == _main.CsvEncoding)?.ShortLabel
+                ?? _main.CsvEncoding.ToString();
+            var sep = _main.CsvExportOptions.EffectiveSeparator;
+            var sepLabel = sep == "\t" ? "Tab (\\t)" : $"'{sep}'";
+            var quoting = _main.CsvQuoteTextColumns ? "Text quoted" : "Minimal quotes";
+            return $"{encodingShort} · Separator: {sepLabel} · {quoting}";
+        }
+    }
+
+    public string ResultGridFontFamilyName
+    {
+        get => _main.ResultGridFontFamilyName;
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !string.Equals(_main.ResultGridFontFamilyName, value, StringComparison.Ordinal))
+            {
+                _main.ResultGridFontFamilyName = value.Trim();
+            }
+        }
+    }
+
+    public double ResultGridFontSize
+    {
+        get => _main.ResultGridFontSize;
+        set
+        {
+            var clamped = Math.Round(Math.Clamp(value, AppSettings.MinFontSize, AppSettings.MaxFontSize), 1);
+            if (Math.Abs(_main.ResultGridFontSize - clamped) > 0.001)
+            {
+                _main.ResultGridFontSize = clamped;
+            }
+        }
+    }
+
+    public decimal? ResultGridFontSizeDecimal
+    {
+        get => (decimal)ResultGridFontSize;
+        set
+        {
+            if (value.HasValue)
+                ResultGridFontSize = (double)value.Value;
+        }
+    }
+
+    public FontFamily ResultGridPreviewFontFamily => _main.ResultGridFontFamily;
+    public double ResultGridPreviewRowHeight => Math.Max(22, Math.Ceiling(ResultGridFontSize * 1.65 + 5));
+    public double ResultGridPreviewHeaderFontSize => Math.Max(9.5, ResultGridFontSize - 0.5);
+
+    public int TotalConnectionsCount => _main.Connections.Count;
+    public string ConnectionsNavLabel => $"Connections ({TotalConnectionsCount})";
+    public bool HasAnyConnections => _main.Connections.Count > 0;
+    public bool HasFilteredConnections => FilteredConnections.Count > 0;
+    public bool ShowNoFilterMatches => HasAnyConnections && !HasFilteredConnections;
+    public bool HasConnectionStatus => !string.IsNullOrWhiteSpace(ConnectionStatusMessage);
+
+    public string SamplePreviewSql { get; } =
+        """
+        -- SQL Editor Font Preview
+        SELECT
+            c.id,
+            c.full_name,
+            COUNT(o.id) AS order_count,
+            COALESCE(SUM(o.total_amount), 0) AS total_spent
+        FROM customers c
+        LEFT JOIN orders o ON o.customer_id = c.id
+        WHERE c.country = 'US'
+        GROUP BY c.id, c.full_name
+        ORDER BY total_spent DESC
+        LIMIT 50;
+        """;
+
+    public string SamplePreviewJson { get; } =
+        """
+        [
+          {
+            "id": 1042,
+            "customer_name": "Ada Lovelace",
+            "city": "São Paulo",
+            "active": true,
+            "total_amount": 249.5,
+            "notes": null,
+            "tags": ["vip", "priority"]
+          }
+        ]
+        """;
+
+    public SettingsViewModel(MainWindowViewModel main)
+    {
+        _main = main;
+        AvailableFontFamilies = FontHelper.GetAvailableFontNames(
+            _main.EditorFontFamilyName,
+            _main.JsonEditorFontFamilyName,
+            _main.ResultGridFontFamilyName);
+
+        foreach (var palette in ThemeManager.Palettes)
+        {
+            Themes.Add(new ThemeOptionViewModel(
+                palette,
+                palette.Name.Equals(_main.SelectedThemeName, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        _main.PropertyChanged += OnMainPropertyChanged;
+        _main.Connections.CollectionChanged += OnMainConnectionsChanged;
+
+        SyncCsvControlsFromMain();
+        RebuildFilteredConnections();
+        InitializeCliTools();
+    }
+
+    partial void OnSelectedCategoryChanged(SettingsCategory value)
+    {
+        OnPropertyChanged(nameof(IsAppearanceSelected));
+        OnPropertyChanged(nameof(IsEditorSelected));
+        OnPropertyChanged(nameof(IsJsonEditorSelected));
+        OnPropertyChanged(nameof(IsResultsGridSelected));
+        OnPropertyChanged(nameof(IsCsvExportSelected));
+        OnPropertyChanged(nameof(IsScriptsSelected));
+        OnPropertyChanged(nameof(IsBackupToolsSelected));
+        OnPropertyChanged(nameof(IsConnectionsSelected));
+    }
+
+    partial void OnScriptsDirectoryStatusMessageChanged(string value) =>
+        OnPropertyChanged(nameof(HasScriptsDirectoryStatus));
+
+    partial void OnConnectionFilterChanged(string value) => RebuildFilteredConnections();
+
+    partial void OnConnectionStatusMessageChanged(string value) => OnPropertyChanged(nameof(HasConnectionStatus));
+
+    partial void OnCsvSeparatorValidationMessageChanged(string value) =>
+        OnPropertyChanged(nameof(HasCsvSeparatorValidationMessage));
+
+    partial void OnSelectedCsvSeparatorOptionChanged(CsvSeparatorOption? value)
+    {
+        OnPropertyChanged(nameof(IsCustomCsvSeparator));
+        if (_isSyncingCsvOptions || value is null)
+            return;
+
+        if (value.IsCustom)
+        {
+            if (string.IsNullOrEmpty(CustomCsvSeparatorText))
+            {
+                var current = _main.CsvSeparator;
+                CustomCsvSeparatorText = CsvSeparatorOptions.Any(o => !o.IsCustom && o.Value == current)
+                    ? string.Empty
+                    : current;
+            }
+            else
+            {
+                ApplyCustomSeparatorText(CustomCsvSeparatorText);
+            }
+            return;
+        }
+
+        CsvSeparatorValidationMessage = string.Empty;
+        if (!string.IsNullOrEmpty(value.Value) && !string.Equals(_main.CsvSeparator, value.Value, StringComparison.Ordinal))
+        {
+            _main.CsvSeparator = value.Value;
+        }
+    }
+
+    partial void OnCustomCsvSeparatorTextChanged(string value)
+    {
+        if (_isSyncingCsvOptions || !IsCustomCsvSeparator)
+            return;
+
+        ApplyCustomSeparatorText(value);
+    }
+
+    partial void OnSelectedCsvEncodingOptionChanged(CsvEncodingOption? value)
+    {
+        if (_isSyncingCsvOptions || value is null)
+            return;
+
+        if (_main.CsvEncoding != value.Value)
+            _main.CsvEncoding = value.Value;
+    }
+
+    [RelayCommand]
+    private void SelectAppearance() => SelectedCategory = SettingsCategory.Appearance;
+
+    [RelayCommand]
+    private void SelectEditor() => SelectedCategory = SettingsCategory.Editor;
+
+    [RelayCommand]
+    private void SelectJsonEditor() => SelectedCategory = SettingsCategory.JsonEditor;
+
+    [RelayCommand]
+    private void SelectResultsGrid() => SelectedCategory = SettingsCategory.ResultsGrid;
+
+    [RelayCommand]
+    private void SelectCsvExport() => SelectedCategory = SettingsCategory.CsvExport;
+
+    [RelayCommand]
+    private void SelectScripts() => SelectedCategory = SettingsCategory.Scripts;
+
+    [RelayCommand]
+    private void SelectBackupTools() => SelectedCategory = SettingsCategory.BackupTools;
+
+    [RelayCommand]
+    private void SelectConnections() => SelectedCategory = SettingsCategory.Connections;
+
+    [RelayCommand]
+    private void RedetectCliTools() => RefreshCliToolStatuses();
+
+    [RelayCommand]
+    private async Task ChooseBackupDirectoryAsync()
+    {
+        if (_main.PickFolderAsync is null)
+            return;
+
+        var picked = await _main.PickFolderAsync("Select Default Backup Folder");
+        if (!string.IsNullOrWhiteSpace(picked))
+            _main.DefaultBackupDirectory = picked;
+    }
+
+    [RelayCommand]
+    private void OpenBackupDirectory()
+    {
+        var dir = EffectiveBackupDirectory;
+        Directory.CreateDirectory(dir);
+        _main.OpenPathInExplorer?.Invoke(dir, false);
+    }
+
+    [RelayCommand]
+    private void ResetBackupDirectory() => _main.DefaultBackupDirectory = null;
+
+    [RelayCommand]
+    private void SelectTheme(ThemeOptionViewModel? option)
+    {
+        if (option is null)
+            return;
+        _main.SelectedThemeName = option.Name;
+    }
+
+    [RelayCommand]
+    private void ResetAppearanceDefaults()
+    {
+        _main.SelectedThemeName = AppSettings.DefaultThemeName;
+    }
+
+    [RelayCommand]
+    private void SelectEditorPresetFont(string? fontName)
+    {
+        if (!string.IsNullOrWhiteSpace(fontName))
+            EditorFontFamilyName = fontName;
+    }
+
+    [RelayCommand]
+    private void ResetEditorDefaults()
+    {
+        EditorFontFamilyName = AppSettings.DefaultEditorFontFamily;
+        EditorFontSize = AppSettings.DefaultEditorFontSize;
+    }
+
+    [RelayCommand]
+    private void SelectJsonEditorPresetFont(string? fontName)
+    {
+        if (!string.IsNullOrWhiteSpace(fontName))
+            JsonEditorFontFamilyName = fontName;
+    }
+
+    [RelayCommand]
+    private void ResetJsonEditorDefaults()
+    {
+        JsonEditorFontFamilyName = AppSettings.DefaultJsonEditorFontFamily;
+        JsonEditorFontSize = AppSettings.DefaultJsonEditorFontSize;
+    }
+
+    [RelayCommand]
+    private void SelectResultGridPresetFont(string? fontName)
+    {
+        if (!string.IsNullOrWhiteSpace(fontName))
+            ResultGridFontFamilyName = fontName;
+    }
+
+    [RelayCommand]
+    private void ResetResultGridDefaults()
+    {
+        ResultGridFontFamilyName = AppSettings.DefaultResultGridFontFamily;
+        ResultGridFontSize = AppSettings.DefaultResultGridFontSize;
+    }
+
+    [RelayCommand]
+    private void ResetCsvExportDefaults()
+    {
+        CsvSeparatorValidationMessage = string.Empty;
+        _main.CsvSeparator = AppSettings.DefaultCsvSeparator;
+        _main.CsvEncoding = AppSettings.DefaultCsvEncoding;
+        _main.CsvQuoteTextColumns = AppSettings.DefaultCsvQuoteTextColumns;
+        SyncCsvControlsFromMain();
+    }
+
+    [RelayCommand]
+    private async Task ChooseScriptsDirectoryAsync()
+    {
+        if (_main.PickFolderAsync is null)
+            return;
+
+        var picked = await _main.PickFolderAsync("Select Scripts Folder");
+        if (string.IsNullOrWhiteSpace(picked))
+            return;
+
+        var (success, message) = _main.ChangeScriptsDirectory(picked);
+        IsScriptsDirectoryStatusError = !success;
+        ScriptsDirectoryStatusMessage = message;
+    }
+
+    [RelayCommand]
+    private void OpenScriptsDirectory()
+    {
+        var dir = EffectiveScriptsDirectory;
+        Directory.CreateDirectory(dir);
+        _main.OpenPathInExplorer?.Invoke(dir, false);
+    }
+
+    [RelayCommand]
+    private void ResetScriptsDirectory()
+    {
+        var (success, message) = _main.ChangeScriptsDirectory(null);
+        IsScriptsDirectoryStatusError = !success;
+        ScriptsDirectoryStatusMessage = message;
+    }
+
+    [RelayCommand]
+    private void ClearScriptsDirectoryStatus()
+    {
+        ScriptsDirectoryStatusMessage = string.Empty;
+        IsScriptsDirectoryStatusError = false;
+    }
+
+    [RelayCommand]
+    private async Task NewConnectionAsync()
+    {
+        await _main.NewConnectionCommand.ExecuteAsync(null);
+    }
+
+    [RelayCommand]
+    private async Task EditConnectionAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+        await _main.EditConnectionCommand.ExecuteAsync(item);
+    }
+
+    [RelayCommand]
+    private void DuplicateConnection(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+        _main.DuplicateConnection(item);
+        IsConnectionStatusError = false;
+        ConnectionStatusMessage = $"Duplicated '{item.Name}'.";
+    }
+
+    [RelayCommand]
+    private async Task ConnectOrDisconnectAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+
+        if (item.IsConnected)
+        {
+            await _main.DisconnectAsync();
+            IsConnectionStatusError = false;
+            ConnectionStatusMessage = $"Disconnected from '{item.Name}'.";
+        }
+        else
+        {
+            await _main.ConnectAsync(item);
+            if (item.IsConnected)
+            {
+                IsConnectionStatusError = false;
+                ConnectionStatusMessage = $"Connected to '{item.Name}'.";
+            }
+            else
+            {
+                IsConnectionStatusError = true;
+                ConnectionStatusMessage = _main.GlobalStatus;
+            }
+        }
+    }
+
+    [RelayCommand]
+    private async Task TestConnectionAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null || item.IsTesting)
+            return;
+
+        item.IsTesting = true;
+        try
+        {
+            var (success, message) = await _main.TestConnectionProfileAsync(item);
+            IsConnectionStatusError = !success;
+            ConnectionStatusMessage = message;
+        }
+        finally
+        {
+            item.IsTesting = false;
+        }
+    }
+
+    [RelayCommand]
+    private void RequestDeleteConnection(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+
+        foreach (var conn in _main.Connections)
+            conn.IsPendingDelete = ReferenceEquals(conn, item);
+    }
+
+    [RelayCommand]
+    private void CancelDeleteConnection(ConnectionItemViewModel? item)
+    {
+        if (item is not null)
+            item.IsPendingDelete = false;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmDeleteConnectionAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+
+        var deletedName = item.Name;
+        item.IsPendingDelete = false;
+        await _main.DeleteConnectionCommand.ExecuteAsync(item);
+        IsConnectionStatusError = false;
+        ConnectionStatusMessage = $"Deleted connection '{deletedName}'.";
+    }
+
+    [RelayCommand]
+    private void ClearConnectionStatus()
+    {
+        ConnectionStatusMessage = string.Empty;
+        IsConnectionStatusError = false;
+    }
+
+    [RelayCommand]
+    private void CloseSettings() => _main.CloseSettings();
+
+    private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(MainWindowViewModel.SelectedThemeName):
+                SyncSelectedTheme();
+                break;
+            case nameof(MainWindowViewModel.EditorFontFamilyName):
+                OnPropertyChanged(nameof(EditorFontFamilyName));
+                OnPropertyChanged(nameof(EditorPreviewFontFamily));
+                break;
+            case nameof(MainWindowViewModel.EditorFontSize):
+                OnPropertyChanged(nameof(EditorFontSize));
+                OnPropertyChanged(nameof(EditorFontSizeDecimal));
+                break;
+            case nameof(MainWindowViewModel.JsonEditorFontFamilyName):
+                OnPropertyChanged(nameof(JsonEditorFontFamilyName));
+                OnPropertyChanged(nameof(JsonEditorPreviewFontFamily));
+                break;
+            case nameof(MainWindowViewModel.JsonEditorFontSize):
+                OnPropertyChanged(nameof(JsonEditorFontSize));
+                OnPropertyChanged(nameof(JsonEditorFontSizeDecimal));
+                break;
+            case nameof(MainWindowViewModel.ResultGridFontFamilyName):
+                OnPropertyChanged(nameof(ResultGridFontFamilyName));
+                OnPropertyChanged(nameof(ResultGridPreviewFontFamily));
+                break;
+            case nameof(MainWindowViewModel.ResultGridFontSize):
+                OnPropertyChanged(nameof(ResultGridFontSize));
+                OnPropertyChanged(nameof(ResultGridFontSizeDecimal));
+                OnPropertyChanged(nameof(ResultGridPreviewRowHeight));
+                OnPropertyChanged(nameof(ResultGridPreviewHeaderFontSize));
+                break;
+            case nameof(MainWindowViewModel.CsvSeparator):
+                SyncCsvSeparatorFromMain();
+                OnPropertyChanged(nameof(LiveCsvPreview));
+                OnPropertyChanged(nameof(LiveCsvPreviewSummary));
+                break;
+            case nameof(MainWindowViewModel.CsvEncoding):
+                SyncCsvEncodingFromMain();
+                OnPropertyChanged(nameof(LiveCsvPreview));
+                OnPropertyChanged(nameof(LiveCsvPreviewSummary));
+                break;
+            case nameof(MainWindowViewModel.CsvQuoteTextColumns):
+                OnPropertyChanged(nameof(CsvQuoteTextColumns));
+                OnPropertyChanged(nameof(LiveCsvPreview));
+                OnPropertyChanged(nameof(LiveCsvPreviewSummary));
+                break;
+            case nameof(MainWindowViewModel.ScriptsDirectory):
+                OnPropertyChanged(nameof(EffectiveScriptsDirectory));
+                OnPropertyChanged(nameof(IsCustomScriptsDirectory));
+                OnPropertyChanged(nameof(ScriptsDirectoryBadge));
+                break;
+            case nameof(MainWindowViewModel.DefaultBackupDirectory):
+                OnPropertyChanged(nameof(EffectiveBackupDirectory));
+                OnPropertyChanged(nameof(IsCustomBackupDirectory));
+                OnPropertyChanged(nameof(BackupDirectoryBadge));
+                break;
+        }
+    }
+
+    private void ApplyCustomSeparatorText(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            CsvSeparatorValidationMessage = "Enter a single separator character (e.g. : or ~).";
+            return;
+        }
+
+        char ch = value[0];
+        if (ch is '"' or '\r' or '\n')
+        {
+            CsvSeparatorValidationMessage = "Double quote (\") and line breaks cannot be used as a CSV separator.";
+            return;
+        }
+
+        CsvSeparatorValidationMessage = string.Empty;
+        var sep = ch.ToString();
+        if (!string.Equals(_main.CsvSeparator, sep, StringComparison.Ordinal))
+            _main.CsvSeparator = sep;
+    }
+
+    private void SyncCsvControlsFromMain()
+    {
+        SyncCsvSeparatorFromMain();
+        SyncCsvEncodingFromMain();
+    }
+
+    private void SyncCsvSeparatorFromMain()
+    {
+        _isSyncingCsvOptions = true;
+        try
+        {
+            var currentSep = AppSettings.NormalizeCsvSeparator(_main.CsvSeparator);
+            var preset = CsvSeparatorOptions.FirstOrDefault(o => !o.IsCustom && o.Value == currentSep);
+            if (preset is not null)
+            {
+                SelectedCsvSeparatorOption = preset;
+                CsvSeparatorValidationMessage = string.Empty;
+            }
+            else
+            {
+                SelectedCsvSeparatorOption = CsvSeparatorOptions.First(o => o.IsCustom);
+                CustomCsvSeparatorText = currentSep;
+                CsvSeparatorValidationMessage = string.Empty;
+            }
+        }
+        finally
+        {
+            _isSyncingCsvOptions = false;
+        }
+    }
+
+    private void SyncCsvEncodingFromMain()
+    {
+        _isSyncingCsvOptions = true;
+        try
+        {
+            SelectedCsvEncodingOption = CsvEncodingOptions.FirstOrDefault(o => o.Value == _main.CsvEncoding)
+                ?? CsvEncodingOptions[0];
+        }
+        finally
+        {
+            _isSyncingCsvOptions = false;
+        }
+    }
+
+    private void OnMainConnectionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RebuildFilteredConnections();
+        OnPropertyChanged(nameof(TotalConnectionsCount));
+        OnPropertyChanged(nameof(ConnectionsNavLabel));
+        OnPropertyChanged(nameof(HasAnyConnections));
+    }
+
+    private void SyncSelectedTheme()
+    {
+        foreach (var option in Themes)
+        {
+            option.IsSelected = option.Name.Equals(_main.SelectedThemeName, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private void RebuildFilteredConnections()
+    {
+        FilteredConnections.Clear();
+        var filter = ConnectionFilter.Trim();
+
+        foreach (var item in _main.Connections)
+        {
+            if (string.IsNullOrEmpty(filter)
+                || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || item.EngineBadge.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || item.FullEndpointDetail.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || item.EnvironmentLabel.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredConnections.Add(item);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasFilteredConnections));
+        OnPropertyChanged(nameof(ShowNoFilterMatches));
+    }
+
+    private void InitializeCliTools()
+    {
+        CliToolsList.Clear();
+        string[] keys =
+        [
+            CliToolLocator.PgDumpKey,
+            CliToolLocator.PgRestoreKey,
+            CliToolLocator.PsqlKey,
+            CliToolLocator.MySqlDumpKey,
+            CliToolLocator.MySqlClientKey
+        ];
+
+        foreach (var key in keys)
+        {
+            CliToolsList.Add(new CliToolEntryViewModel(
+                key,
+                CliToolLocator.GetDisplayName(key),
+                OnCliToolPathUpdated,
+                async displayName => _main.PickExecutablePathAsync is null
+                    ? null
+                    : await _main.PickExecutablePathAsync($"Select {displayName}", null)));
+        }
+
+        RefreshCliToolStatuses();
+    }
+
+    private void OnCliToolPathUpdated(string toolKey, string? customPath)
+    {
+        var updated = _main.CliTools.Clone();
+        switch (toolKey)
+        {
+            case CliToolLocator.PgDumpKey: updated.PgDumpPath = customPath; break;
+            case CliToolLocator.PgRestoreKey: updated.PgRestorePath = customPath; break;
+            case CliToolLocator.PsqlKey: updated.PsqlPath = customPath; break;
+            case CliToolLocator.MySqlDumpKey: updated.MySqlDumpPath = customPath; break;
+            case CliToolLocator.MySqlClientKey: updated.MySqlClientPath = customPath; break;
+        }
+
+        _main.UpdateCliTools(updated);
+        RefreshCliToolStatuses();
+    }
+
+    private void RefreshCliToolStatuses()
+    {
+        var cfg = _main.CliTools;
+        var statuses = CliToolLocator.DetectAll(cfg);
+        foreach (var entry in CliToolsList)
+        {
+            var status = statuses.FirstOrDefault(s => s.ToolKey == entry.ToolKey);
+            if (status is null)
+                continue;
+
+            string? custom = entry.ToolKey switch
+            {
+                CliToolLocator.PgDumpKey => cfg.PgDumpPath,
+                CliToolLocator.PgRestoreKey => cfg.PgRestorePath,
+                CliToolLocator.PsqlKey => cfg.PsqlPath,
+                CliToolLocator.MySqlDumpKey => cfg.MySqlDumpPath,
+                CliToolLocator.MySqlClientKey => cfg.MySqlClientPath,
+                _ => null
+            };
+            entry.UpdateStatus(status, custom);
+        }
+    }
+}

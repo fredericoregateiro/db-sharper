@@ -1,0 +1,1384 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using DbSharper.Core.Export;
+using DbSharper.Core.Models;
+using DbSharper.Core.Sql;
+using DbSharper.Theming;
+
+namespace DbSharper.Controls;
+
+public partial class VirtualizedResultGrid : UserControl
+{
+    public const double RowNumberColumnWidth = 52;
+    public const double RowHeight = 26;
+
+    public static readonly StyledProperty<QueryResult?> ResultProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, QueryResult?>(nameof(Result));
+
+    public static readonly StyledProperty<bool> IsEditableProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, bool>(nameof(IsEditable));
+
+    public static readonly StyledProperty<string?> SortColumnProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, string?>(nameof(SortColumn));
+
+    public static readonly StyledProperty<int> SortColumnIndexProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, int>(nameof(SortColumnIndex), defaultValue: -1);
+
+    public static readonly StyledProperty<bool> SortDescendingProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, bool>(nameof(SortDescending));
+
+    public static readonly StyledProperty<bool> IsServerSortedProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, bool>(nameof(IsServerSorted));
+
+    public static readonly StyledProperty<int> EditVersionProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, int>(nameof(EditVersion));
+
+    public static readonly StyledProperty<FontFamily> GridFontFamilyProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, FontFamily>(
+            nameof(GridFontFamily),
+            defaultValue: FontHelper.BuildFontFamily(AppSettings.DefaultResultGridFontFamily, FontHelper.GridFallbackStack));
+
+    public static readonly StyledProperty<double> GridFontSizeProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, double>(
+            nameof(GridFontSize),
+            defaultValue: AppSettings.DefaultResultGridFontSize);
+
+    public static readonly StyledProperty<CsvExportOptions> CsvExportOptionsProperty =
+        AvaloniaProperty.Register<VirtualizedResultGrid, CsvExportOptions>(
+            nameof(CsvExportOptions),
+            defaultValue: CsvExportOptions.Default);
+
+    public QueryResult? Result
+    {
+        get => GetValue(ResultProperty);
+        set => SetValue(ResultProperty, value);
+    }
+
+    public bool IsEditable
+    {
+        get => GetValue(IsEditableProperty);
+        set => SetValue(IsEditableProperty, value);
+    }
+
+    public string? SortColumn
+    {
+        get => GetValue(SortColumnProperty);
+        set => SetValue(SortColumnProperty, value);
+    }
+
+    public int SortColumnIndex
+    {
+        get => GetValue(SortColumnIndexProperty);
+        set => SetValue(SortColumnIndexProperty, value);
+    }
+
+    public bool SortDescending
+    {
+        get => GetValue(SortDescendingProperty);
+        set => SetValue(SortDescendingProperty, value);
+    }
+
+    public bool IsServerSorted
+    {
+        get => GetValue(IsServerSortedProperty);
+        set => SetValue(IsServerSortedProperty, value);
+    }
+
+    public int EditVersion
+    {
+        get => GetValue(EditVersionProperty);
+        set => SetValue(EditVersionProperty, value);
+    }
+
+    public FontFamily GridFontFamily
+    {
+        get => GetValue(GridFontFamilyProperty);
+        set => SetValue(GridFontFamilyProperty, value);
+    }
+
+    public double GridFontSize
+    {
+        get => GetValue(GridFontSizeProperty);
+        set => SetValue(GridFontSizeProperty, value);
+    }
+
+    public CsvExportOptions CsvExportOptions
+    {
+        get => GetValue(CsvExportOptionsProperty);
+        set => SetValue(CsvExportOptionsProperty, value);
+    }
+
+    public double EffectiveRowHeight => Math.Max(22, Math.Ceiling(GridFontSize * 1.65 + 5));
+    public double EffectiveHeaderHeight => Math.Max(28, EffectiveRowHeight + 4);
+    public double EffectiveRowNumberColumnWidth => Math.Max(RowNumberColumnWidth, Math.Ceiling(GridFontSize * 4.2));
+
+    internal Typeface CellTypeface { get; private set; }
+    internal Typeface NullTypeface { get; private set; }
+
+    public ObservableCollection<ResultRowItem> RowItems { get; } = [];
+    public List<ResultGridColumnHeader> Columns { get; } = [];
+
+    // Staging state references provided by ViewModel/host
+    internal Dictionary<CellCoordinate, PendingCellEdit>? StagedCellEdits { get; private set; }
+    internal HashSet<int>? StagedRowDeletes { get; private set; }
+    internal List<PendingRowInsert>? StagedRowInserts { get; private set; }
+
+    public int SelectedRowDisplayIndex { get; private set; } = -1;
+    public int SelectedColumnIndex { get; private set; } = -1;
+
+    private ResultRowItem? _editingRow;
+    private int _editingColIndex = -1;
+    private bool _isBeginningEdit;
+    private bool _editorFocused;
+    private ScrollViewer? _verticalScrollViewer;
+
+    public event EventHandler<CellEditCommittedEventArgs>? CellEditCommitted;
+    public event EventHandler<ResultRowItem>? ToggleDeleteRowRequested;
+    public event EventHandler<ColumnSortRequestedEventArgs>? ColumnSortRequested;
+
+    public VirtualizedResultGrid()
+    {
+        InitializeComponent();
+        UpdateTypography(refreshLayout: false);
+        RowsListBox.ItemsSource = RowItems;
+        RowsListBox.SelectionChanged += OnRowsSelectionChanged;
+        RowsListBox.TemplateApplied += (_, _) => AttachVerticalScrollViewer();
+        RowsListBox.Loaded += (_, _) => AttachVerticalScrollViewer();
+        InlineEditorTextBox.KeyDown += OnInlineEditorKeyDown;
+        InlineEditorTextBox.GotFocus += (_, _) => _editorFocused = true;
+        InlineEditorTextBox.LostFocus += (_, _) =>
+        {
+            if (!_isBeginningEdit && _editorFocused && InlineEditorHost.IsVisible)
+                CommitInlineEdit(advanceToNextRow: false);
+        };
+        KeyDown += OnGridKeyDown;
+        HorizontalScroller.ScrollChanged += (_, _) =>
+        {
+            if (InlineEditorHost.IsVisible && !_isBeginningEdit)
+                CancelInlineEdit();
+        };
+        ThemeManager.ThemeChanged += _ =>
+        {
+            RebuildHeaders();
+            RedrawRows();
+        };
+        BuildContextMenu();
+    }
+
+    private void AttachVerticalScrollViewer()
+    {
+        var sv = RowsListBox.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        if (ReferenceEquals(sv, _verticalScrollViewer))
+            return;
+
+        if (_verticalScrollViewer is not null)
+            _verticalScrollViewer.ScrollChanged -= OnVerticalScrollChanged;
+
+        _verticalScrollViewer = sv;
+        if (_verticalScrollViewer is not null)
+            _verticalScrollViewer.ScrollChanged += OnVerticalScrollChanged;
+    }
+
+    private void OnVerticalScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (InlineEditorHost.IsVisible && !_isBeginningEdit)
+            CommitInlineEdit(advanceToNextRow: false);
+    }
+
+    private void OnRowsSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (RowsListBox.SelectedItem is ResultRowItem row)
+        {
+            SelectedRowDisplayIndex = row.DisplayRowIndex;
+            if (SelectedColumnIndex < 0 && Columns.Count > 0)
+                SelectedColumnIndex = 0;
+        }
+        else
+        {
+            SelectedRowDisplayIndex = -1;
+        }
+
+        RedrawRows();
+    }
+
+    public void BindStagingState(
+        Dictionary<CellCoordinate, PendingCellEdit>? cellEdits,
+        List<PendingRowInsert>? rowInserts,
+        HashSet<int>? rowDeletes)
+    {
+        StagedCellEdits = cellEdits;
+        StagedRowInserts = rowInserts;
+        StagedRowDeletes = rowDeletes;
+        RebuildRows();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == ResultProperty)
+        {
+            CancelInlineEdit();
+            SelectedRowDisplayIndex = -1;
+            SelectedColumnIndex = -1;
+            RebuildAll();
+        }
+        else if (change.Property == SortColumnProperty
+            || change.Property == SortColumnIndexProperty
+            || change.Property == SortDescendingProperty
+            || change.Property == IsServerSortedProperty)
+        {
+            RebuildHeaders();
+            if (!IsServerSorted)
+            {
+                CancelInlineEdit();
+                RebuildRows();
+            }
+        }
+        else if (change.Property == EditVersionProperty)
+        {
+            SyncRowsWithStaging();
+        }
+        else if (change.Property == GridFontFamilyProperty || change.Property == GridFontSizeProperty)
+        {
+            UpdateTypography(refreshLayout: true);
+        }
+    }
+
+    private void UpdateTypography(bool refreshLayout)
+    {
+        var size = Math.Clamp(GridFontSize, AppSettings.MinFontSize, AppSettings.MaxFontSize);
+        var family = GridFontFamily ?? FontHelper.BuildFontFamily(null, FontHelper.GridFallbackStack);
+
+        CellTypeface = new Typeface(family);
+        NullTypeface = new Typeface(family, FontStyle.Italic);
+
+        InlineEditorTextBox.FontFamily = family;
+        InlineEditorTextBox.FontSize = size;
+        InlineEditorHost.Height = EffectiveRowHeight;
+        InlineEditorTextBox.Height = EffectiveRowHeight;
+        HeaderBorder.Height = EffectiveHeaderHeight;
+
+        if (!refreshLayout)
+            return;
+
+        CancelInlineEdit();
+        RebuildHeaders();
+        RebuildRows();
+        RowsListBox.InvalidateMeasure();
+    }
+
+    public void RebuildAll()
+    {
+        RebuildColumns();
+        RebuildHeaders();
+        RebuildRows();
+    }
+
+    private void RebuildColumns()
+    {
+        Columns.Clear();
+        var res = Result;
+        if (res is null)
+            return;
+
+        for (int i = 0; i < res.Columns.Count; i++)
+        {
+            var col = res.Columns[i];
+            var displayType = ColumnTypeHelper.FormatCompactTypeName(col.DataTypeName);
+            bool isNumeric = ColumnTypeHelper.IsNumericTypeName(col.DataTypeName);
+
+            // Estimate initial column width & infer numeric type when provider reports generic/empty type
+            int sampleCount = Math.Min(res.Rows.Count, 30);
+            int maxDataChars = 0;
+            bool sawNonNullSample = false;
+            bool allSamplesNumeric = true;
+            object? firstNonNullSample = null;
+
+            for (int r = 0; r < sampleCount; r++)
+            {
+                if (i >= res.Rows[r].Length)
+                    continue;
+
+                var cellVal = res.Rows[r][i];
+                if (cellVal is not null && cellVal is not DBNull)
+                {
+                    if (!sawNonNullSample)
+                    {
+                        sawNonNullSample = true;
+                        firstNonNullSample = cellVal;
+                    }
+                    if (!ColumnTypeHelper.IsNumericValue(cellVal))
+                        allSamplesNumeric = false;
+                }
+
+                var len = DataExporter.FormatCellDisplay(cellVal).Length;
+                if (len > maxDataChars) maxDataChars = len;
+            }
+
+            if (!isNumeric && ColumnTypeHelper.IsGenericOrEmptyTypeName(col.DataTypeName) && sawNonNullSample && allSamplesNumeric)
+            {
+                isNumeric = true;
+                if (string.IsNullOrEmpty(displayType))
+                    displayType = ColumnTypeHelper.FormatCompactTypeName(ColumnTypeHelper.InferTypeNameFromValue(firstNonNullSample));
+            }
+
+            int headerChars = col.Name.Length
+                + (col.IsPrimaryKey ? 3 : 0)
+                + (string.IsNullOrEmpty(displayType) ? 0 : displayType.Length + 1);
+            int maxChars = Math.Max(headerChars, maxDataChars);
+
+            double charWidth = 8.2 * (GridFontSize / AppSettings.DefaultResultGridFontSize);
+            double width = Math.Clamp(maxChars * charWidth + 44, 100, 420);
+            Columns.Add(new ResultGridColumnHeader
+            {
+                Ordinal = i,
+                Name = col.Name,
+                DataType = col.DataTypeName,
+                DisplayDataType = displayType,
+                IsNumeric = isNumeric,
+                IsPrimaryKey = col.IsPrimaryKey,
+                IsReadOnly = col.IsReadOnly,
+                Width = width
+            });
+        }
+    }
+
+    private void RebuildHeaders()
+    {
+        HeaderPanel.Children.Clear();
+        if (Columns.Count == 0)
+            return;
+
+        var headerFontFamily = GridFontFamily ?? FontHelper.BuildFontFamily(null, FontHelper.GridFallbackStack);
+        double headerFontSize = Math.Max(9.5, GridFontSize - 0.5);
+
+        // Corner cell (#)
+        HeaderPanel.Children.Add(new Border
+        {
+            Width = EffectiveRowNumberColumnWidth,
+            BorderBrush = Application.Current?.FindResource("BorderSubtleBrush") as IBrush ?? Brushes.Gray,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = new TextBlock
+            {
+                Text = "#",
+                FontFamily = headerFontFamily,
+                FontSize = headerFontSize,
+                FontWeight = FontWeight.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = Application.Current?.FindResource("TextSecondaryBrush") as IBrush ?? Brushes.Gray
+            }
+        });
+
+        for (int i = 0; i < Columns.Count; i++)
+        {
+            var col = Columns[i];
+            HeaderPanel.Children.Add(CreateHeaderCell(col));
+        }
+
+        UpdateTotalContentWidth();
+    }
+
+    private Control CreateHeaderCell(ResultGridColumnHeader col)
+    {
+        var headerFontFamily = GridFontFamily ?? FontHelper.BuildFontFamily(null, FontHelper.GridFallbackStack);
+        double headerFontSize = Math.Max(9.5, GridFontSize - 0.5);
+        var textPrimaryBrush = Application.Current?.FindResource("TextPrimaryBrush") as IBrush ?? Brushes.White;
+        var textSecondaryBrush = Application.Current?.FindResource("TextSecondaryBrush") as IBrush ?? Brushes.Gray;
+        var accentBrush = Application.Current?.FindResource("AccentBrush") as IBrush ?? Brushes.CornflowerBlue;
+
+        var container = new Grid
+        {
+            Width = col.Width,
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,5")
+        };
+
+        bool isSortedColumn = SortColumnIndex >= 0
+            ? SortColumnIndex == col.Ordinal
+            : (!string.IsNullOrEmpty(SortColumn) && string.Equals(SortColumn, col.Name, StringComparison.OrdinalIgnoreCase));
+        bool isSortedAsc = isSortedColumn && !SortDescending;
+        bool isSortedDesc = isSortedColumn && SortDescending;
+
+        var headerLabelGrid = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto")
+        };
+
+        if (col.IsPrimaryKey)
+        {
+            var pkText = new TextBlock
+            {
+                Text = "🔑",
+                FontFamily = headerFontFamily,
+                FontSize = Math.Max(9, headerFontSize - 1),
+                Margin = new Thickness(0, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = textPrimaryBrush
+            };
+            Grid.SetColumn(pkText, 0);
+            headerLabelGrid.Children.Add(pkText);
+        }
+
+        var nameText = new TextBlock
+        {
+            Text = col.Name,
+            FontFamily = headerFontFamily,
+            FontSize = headerFontSize,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = textPrimaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetColumn(nameText, 1);
+        headerLabelGrid.Children.Add(nameText);
+
+        if (!string.IsNullOrEmpty(col.DisplayDataType))
+        {
+            var typeText = new TextBlock
+            {
+                Text = col.DisplayDataType,
+                FontFamily = headerFontFamily,
+                FontSize = Math.Max(8.5, headerFontSize - 2),
+                FontWeight = FontWeight.Medium,
+                Foreground = textSecondaryBrush,
+                Opacity = 0.72,
+                Margin = new Thickness(6, 1, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(typeText, 2);
+            headerLabelGrid.Children.Add(typeText);
+        }
+
+        var typeInfo = string.IsNullOrWhiteSpace(col.DataType) ? col.DisplayDataType : col.DataType;
+        var labelBorder = new Border
+        {
+            Background = Brushes.Transparent,
+            Padding = new Thickness(8, 0, 4, 0),
+            ClipToBounds = true,
+            Child = headerLabelGrid
+        };
+        ToolTip.SetTip(
+            labelBorder,
+            $"{col.Name}{(string.IsNullOrWhiteSpace(typeInfo) ? "" : $" ({typeInfo})")}{(col.IsPrimaryKey ? " • Primary Key" : "")}{(col.IsReadOnly ? " • Read-only" : "")}");
+
+        var upChevron = CreateSortChevron(
+            "M1.5,4.5 L5,1 L8.5,4.5",
+            isSortedAsc ? accentBrush : textSecondaryBrush,
+            isSortedAsc ? 1.7 : 1.3,
+            isSortedAsc ? 1.0 : (isSortedDesc ? 0.22 : 0.6));
+
+        var downChevron = CreateSortChevron(
+            "M1.5,7.5 L5,11 L8.5,7.5",
+            isSortedDesc ? accentBrush : textSecondaryBrush,
+            isSortedDesc ? 1.7 : 1.3,
+            isSortedDesc ? 1.0 : (isSortedAsc ? 0.22 : 0.6));
+
+        var sortGlyph = new Grid
+        {
+            Width = 10,
+            Height = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        sortGlyph.Children.Add(upChevron);
+        sortGlyph.Children.Add(downChevron);
+
+        var sortBtn = new Button
+        {
+            Content = sortGlyph,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        sortBtn.Classes.Add("grid-sort-btn");
+        if (isSortedColumn)
+            sortBtn.Classes.Add("sorted");
+
+        ToolTip.SetTip(
+            sortBtn,
+            isSortedAsc
+                ? $"Sorted ascending by {col.Name} (click to sort descending)"
+                : isSortedDesc
+                    ? $"Sorted descending by {col.Name} (click to clear sort)"
+                    : $"Sort by {col.Name}");
+
+        sortBtn.Click += (_, _) =>
+        {
+            if (!isSortedColumn)
+                ColumnSortRequested?.Invoke(this, new ColumnSortRequestedEventArgs(col.Ordinal, col.Name, Descending: false));
+            else if (!SortDescending)
+                ColumnSortRequested?.Invoke(this, new ColumnSortRequestedEventArgs(col.Ordinal, col.Name, Descending: true));
+            else
+                ColumnSortRequested?.Invoke(this, new ColumnSortRequestedEventArgs(-1, null, Descending: false));
+        };
+
+        var thumb = new Thumb
+        {
+            Width = 5,
+            Cursor = new Cursor(StandardCursorType.SizeWestEast),
+            Background = Brushes.Transparent,
+            BorderBrush = Application.Current?.FindResource("BorderSubtleBrush") as IBrush ?? Brushes.Gray,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+
+        thumb.DragDelta += (_, e) =>
+        {
+            var next = Math.Clamp(col.Width + e.Vector.X, 65, 700);
+            col.Width = next;
+            container.Width = next;
+            UpdateTotalContentWidth();
+            RedrawRows();
+        };
+
+        Grid.SetColumn(labelBorder, 0);
+        Grid.SetColumn(sortBtn, 1);
+        Grid.SetColumn(thumb, 2);
+        container.Children.Add(labelBorder);
+        container.Children.Add(sortBtn);
+        container.Children.Add(thumb);
+        return container;
+    }
+
+    private static Avalonia.Controls.Shapes.Path CreateSortChevron(
+        string geometryData,
+        IBrush stroke,
+        double strokeThickness,
+        double opacity)
+    {
+        return new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse(geometryData),
+            Stroke = stroke,
+            StrokeThickness = strokeThickness,
+            StrokeLineCap = PenLineCap.Round,
+            StrokeJoin = PenLineJoin.Round,
+            Opacity = opacity
+        };
+    }
+
+    private void UpdateTotalContentWidth()
+    {
+        double total = EffectiveRowNumberColumnWidth + Columns.Sum(c => c.Width);
+        HeaderPanel.Width = total;
+        RowsListBox.Width = total;
+    }
+
+    public void RebuildRows()
+    {
+        RowItems.Clear();
+        SelectedRowDisplayIndex = -1;
+        var res = Result;
+        if (res is null)
+            return;
+
+        int sortColIdx = -1;
+        if (!IsServerSorted)
+        {
+            if (SortColumnIndex >= 0 && SortColumnIndex < Columns.Count)
+            {
+                sortColIdx = SortColumnIndex;
+            }
+            else if (!string.IsNullOrEmpty(SortColumn))
+            {
+                sortColIdx = Columns.FindIndex(c => string.Equals(c.Name, SortColumn, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        int displayIdx = 0;
+        if (sortColIdx >= 0 && res.Rows.Count > 1)
+        {
+            var sortedIndices = ResultRowSorter.GetSortedRowIndices(
+                res,
+                sortColIdx,
+                SortDescending,
+                sourceRowIdx => GetEffectiveSourceValue(res, sourceRowIdx, sortColIdx));
+
+            for (int i = 0; i < sortedIndices.Length; i++)
+            {
+                int srcIdx = sortedIndices[i];
+                RowItems.Add(new ResultRowItem
+                {
+                    DisplayRowIndex = displayIdx++,
+                    SourceRowIndex = srcIdx,
+                    IsInserted = false,
+                    Values = res.Rows[srcIdx],
+                    Owner = this
+                });
+            }
+        }
+        else
+        {
+            for (int i = 0; i < res.Rows.Count; i++)
+            {
+                RowItems.Add(new ResultRowItem
+                {
+                    DisplayRowIndex = displayIdx++,
+                    SourceRowIndex = i,
+                    IsInserted = false,
+                    Values = res.Rows[i],
+                    Owner = this
+                });
+            }
+        }
+
+        if (StagedRowInserts is not null)
+        {
+            foreach (var ins in StagedRowInserts)
+            {
+                RowItems.Add(new ResultRowItem
+                {
+                    DisplayRowIndex = displayIdx++,
+                    SourceRowIndex = ins.TempRowIndex,
+                    IsInserted = true,
+                    Values = ins.Values,
+                    Owner = this
+                });
+            }
+        }
+
+        RedrawRows();
+    }
+
+    private object? GetEffectiveSourceValue(QueryResult res, int sourceRowIndex, int colIndex)
+    {
+        if (StagedCellEdits is not null &&
+            StagedCellEdits.TryGetValue(new CellCoordinate(sourceRowIndex, colIndex), out var edit))
+        {
+            return edit.IsNull ? null : edit.NewValue;
+        }
+
+        var row = res.Rows[sourceRowIndex];
+        var val = colIndex < row.Length ? row[colIndex] : null;
+        return val is DBNull ? null : val;
+    }
+
+    private void SyncRowsWithStaging()
+    {
+        var res = Result;
+        if (res is null)
+        {
+            if (RowItems.Count > 0)
+                RowItems.Clear();
+            return;
+        }
+
+        int baseCount = 0;
+        while (baseCount < RowItems.Count && !RowItems[baseCount].IsInserted)
+            baseCount++;
+
+        // If base row count changed or there are base rows after inserted rows, fall back to full rebuild
+        if (baseCount != res.Rows.Count)
+        {
+            RebuildRows();
+            return;
+        }
+
+        var stagedInserts = StagedRowInserts;
+        var stagedIds = stagedInserts is null
+            ? new HashSet<int>()
+            : stagedInserts.Select(i => i.TempRowIndex).ToHashSet();
+
+        // Remove inserted rows that are no longer staged
+        for (int i = RowItems.Count - 1; i >= baseCount; i--)
+        {
+            if (!stagedIds.Contains(RowItems[i].SourceRowIndex))
+                RowItems.RemoveAt(i);
+        }
+
+        // Re-index existing inserted rows
+        for (int i = baseCount; i < RowItems.Count; i++)
+            RowItems[i].DisplayRowIndex = i;
+
+        // Append newly added inserts
+        ResultRowItem? newlyAddedInsert = null;
+        if (stagedInserts is not null)
+        {
+            var existingIds = new HashSet<int>();
+            for (int i = baseCount; i < RowItems.Count; i++)
+                existingIds.Add(RowItems[i].SourceRowIndex);
+
+            foreach (var ins in stagedInserts)
+            {
+                if (existingIds.Contains(ins.TempRowIndex))
+                    continue;
+
+                var item = new ResultRowItem
+                {
+                    DisplayRowIndex = RowItems.Count,
+                    SourceRowIndex = ins.TempRowIndex,
+                    IsInserted = true,
+                    Values = ins.Values,
+                    Owner = this
+                };
+                RowItems.Add(item);
+                newlyAddedInsert = item;
+            }
+        }
+
+        if (RowsListBox.SelectedItem is ResultRowItem selected)
+            SelectedRowDisplayIndex = selected.DisplayRowIndex;
+
+        RedrawRows();
+
+        if (newlyAddedInsert is not null && IsEditable && TryFindPreferredInsertColumn(out int editCol))
+        {
+            SelectCell(newlyAddedInsert, editCol);
+            RowsListBox.ScrollIntoView(newlyAddedInsert);
+            EnsureColumnVisible(editCol);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (RowItems.Contains(newlyAddedInsert))
+                    BeginInlineEdit(newlyAddedInsert, editCol);
+            }, DispatcherPriority.Loaded);
+        }
+    }
+
+    public void RedrawRows()
+    {
+        foreach (var ctrl in RowsListBox.GetVisualDescendants().OfType<ResultRowControl>())
+            ctrl.InvalidateVisual();
+    }
+
+    internal void SelectCell(ResultRowItem row, int colIndex)
+    {
+        SelectedRowDisplayIndex = row.DisplayRowIndex;
+        SelectedColumnIndex = colIndex;
+        RowsListBox.SelectedItem = row;
+        RedrawRows();
+    }
+
+    private ResultRowControl? FindRowControl(ResultRowItem row)
+    {
+        return RowsListBox.GetVisualDescendants()
+            .OfType<ResultRowControl>()
+            .FirstOrDefault(c => ReferenceEquals(c.RowItem, row));
+    }
+
+    private void EnsureColumnVisible(int colIndex)
+    {
+        if (colIndex < 0 || colIndex >= Columns.Count)
+            return;
+
+        double viewportWidth = HorizontalScroller.Viewport.Width;
+        if (viewportWidth <= 0)
+            return;
+
+        double colStart = EffectiveRowNumberColumnWidth;
+        for (int i = 0; i < colIndex; i++)
+            colStart += Columns[i].Width;
+        double colEnd = colStart + Columns[colIndex].Width;
+
+        var offset = HorizontalScroller.Offset;
+        if (colStart < offset.X)
+            HorizontalScroller.Offset = new Vector(colStart, offset.Y);
+        else if (colEnd > offset.X + viewportWidth)
+            HorizontalScroller.Offset = new Vector(Math.Max(0, colEnd - viewportWidth), offset.Y);
+    }
+
+    internal void BeginInlineEdit(ResultRowItem row, int colIndex, Control? rowControl = null)
+    {
+        if (!IsEditable || colIndex < 0 || colIndex >= Columns.Count)
+            return;
+
+        if (Columns[colIndex].IsReadOnly || IsRowDeleted(row))
+            return;
+
+        if (InlineEditorHost.IsVisible)
+            CommitInlineEdit(advanceToNextRow: false);
+
+        SelectCell(row, colIndex);
+        EnsureColumnVisible(colIndex);
+
+        rowControl ??= FindRowControl(row);
+        if (rowControl is null)
+        {
+            RowsListBox.ScrollIntoView(row);
+            Dispatcher.UIThread.Post(() =>
+            {
+                var ctrl = FindRowControl(row);
+                if (ctrl is not null)
+                    ShowInlineEditorCore(row, colIndex, ctrl);
+            }, DispatcherPriority.Loaded);
+            return;
+        }
+
+        ShowInlineEditorCore(row, colIndex, rowControl);
+    }
+
+    private void ShowInlineEditorCore(ResultRowItem row, int colIndex, Control rowControl)
+    {
+        if (!IsEditable || colIndex < 0 || colIndex >= Columns.Count)
+            return;
+
+        if (Columns[colIndex].IsReadOnly || IsRowDeleted(row))
+            return;
+
+        double x = EffectiveRowNumberColumnWidth;
+        for (int i = 0; i < colIndex; i++)
+            x += Columns[i].Width;
+
+        // Convert rowControl top-left into grid local coordinates
+        var origin = rowControl.TranslatePoint(new Point(0, 0), this);
+        if (origin is null)
+            return;
+
+        double cellWidth = Columns[colIndex].Width;
+        var currentVal = GetEffectiveValue(row, colIndex, out bool isNull);
+
+        _editingRow = row;
+        _editingColIndex = colIndex;
+        _isBeginningEdit = true;
+        _editorFocused = false;
+
+        InlineEditorHost.Margin = new Thickness(origin.Value.X + x, origin.Value.Y, 0, 0);
+        InlineEditorHost.Width = cellWidth;
+        InlineEditorHost.Height = EffectiveRowHeight;
+        InlineEditorTextBox.Height = EffectiveRowHeight;
+        InlineEditorTextBox.TextAlignment = Columns[colIndex].IsNumeric ? TextAlignment.Right : TextAlignment.Left;
+        InlineEditorTextBox.Text = isNull ? string.Empty : DataExporter.FormatCellDisplay(currentVal);
+        InlineEditorHost.IsVisible = true;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!InlineEditorHost.IsVisible || !ReferenceEquals(_editingRow, row) || _editingColIndex != colIndex)
+            {
+                _isBeginningEdit = false;
+                return;
+            }
+
+            InlineEditorTextBox.Focus();
+            InlineEditorTextBox.SelectAll();
+            _isBeginningEdit = false;
+        }, DispatcherPriority.Input);
+    }
+
+    internal object? GetEffectiveValue(ResultRowItem row, int colIndex, out bool isNull)
+    {
+        if (!row.IsInserted && StagedCellEdits is not null &&
+            StagedCellEdits.TryGetValue(new CellCoordinate(row.SourceRowIndex, colIndex), out var edit))
+        {
+            isNull = edit.IsNull;
+            return edit.IsNull ? null : edit.NewValue;
+        }
+
+        var val = colIndex < row.Values.Length ? row.Values[colIndex] : null;
+        isNull = val is null || val is DBNull;
+        return isNull ? null : val;
+    }
+
+    internal bool IsCellDirty(ResultRowItem row, int colIndex)
+    {
+        return !row.IsInserted
+            && StagedCellEdits is not null
+            && StagedCellEdits.ContainsKey(new CellCoordinate(row.SourceRowIndex, colIndex));
+    }
+
+    internal bool IsRowDeleted(ResultRowItem row)
+    {
+        return !row.IsInserted
+            && StagedRowDeletes is not null
+            && StagedRowDeletes.Contains(row.SourceRowIndex);
+    }
+
+    private void CommitInlineEdit(bool advanceToNextRow)
+    {
+        if (!InlineEditorHost.IsVisible || _editingRow is null || _editingColIndex < 0)
+            return;
+
+        var row = _editingRow;
+        int col = _editingColIndex;
+        var text = InlineEditorTextBox.Text;
+
+        InlineEditorHost.IsVisible = false;
+        _editingRow = null;
+        _editingColIndex = -1;
+        _isBeginningEdit = false;
+        _editorFocused = false;
+
+        CellEditCommitted?.Invoke(this, new CellEditCommittedEventArgs(row, col, text, SetNull: false));
+
+        if (advanceToNextRow)
+        {
+            int nextRowIdx = row.DisplayRowIndex + 1;
+            if (nextRowIdx >= 0 && nextRowIdx < RowItems.Count)
+            {
+                var nextRow = RowItems[nextRowIdx];
+                SelectCell(nextRow, col);
+                RowsListBox.ScrollIntoView(nextRow);
+            }
+            else
+            {
+                SelectCell(row, col);
+            }
+            FocusGrid();
+        }
+        else
+        {
+            RedrawRows();
+        }
+    }
+
+    private void CancelInlineEdit()
+    {
+        InlineEditorHost.IsVisible = false;
+        _editingRow = null;
+        _editingColIndex = -1;
+        _isBeginningEdit = false;
+        _editorFocused = false;
+    }
+
+    private void FocusGrid()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (RowsListBox.SelectedItem is ResultRowItem row
+                && RowsListBox.ContainerFromItem(row) is Control container)
+            {
+                container.Focus();
+            }
+            else
+            {
+                RowsListBox.Focus();
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private bool TryFindPreferredInsertColumn(out int colIndex)
+    {
+        for (int i = 0; i < Columns.Count; i++)
+        {
+            if (!Columns[i].IsReadOnly && !Columns[i].IsPrimaryKey)
+            {
+                colIndex = i;
+                return true;
+            }
+        }
+
+        for (int i = 0; i < Columns.Count; i++)
+        {
+            if (!Columns[i].IsReadOnly)
+            {
+                colIndex = i;
+                return true;
+            }
+        }
+
+        colIndex = -1;
+        return false;
+    }
+
+    private bool TryFindNextEditableCell(
+        ResultRowItem startRow,
+        int startCol,
+        bool backwards,
+        out ResultRowItem nextRow,
+        out int nextCol)
+    {
+        nextRow = startRow;
+        nextCol = startCol;
+
+        if (RowItems.Count == 0 || Columns.Count == 0)
+            return false;
+
+        int totalCells = RowItems.Count * Columns.Count;
+        int rowIdx = Math.Clamp(startRow.DisplayRowIndex, 0, RowItems.Count - 1);
+        int colIdx = Math.Clamp(startCol, 0, Columns.Count - 1);
+        int step = backwards ? -1 : 1;
+
+        for (int i = 0; i < totalCells; i++)
+        {
+            colIdx += step;
+            if (colIdx >= Columns.Count)
+            {
+                colIdx = 0;
+                rowIdx++;
+                if (rowIdx >= RowItems.Count)
+                    return false;
+            }
+            else if (colIdx < 0)
+            {
+                colIdx = Columns.Count - 1;
+                rowIdx--;
+                if (rowIdx < 0)
+                    return false;
+            }
+
+            var candidateRow = RowItems[rowIdx];
+            if (!Columns[colIdx].IsReadOnly && !IsRowDeleted(candidateRow))
+            {
+                nextRow = candidateRow;
+                nextCol = colIdx;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnInlineEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitInlineEdit(advanceToNextRow: true);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Tab && _editingRow is not null && _editingColIndex >= 0)
+        {
+            var currentRow = _editingRow;
+            int currentCol = _editingColIndex;
+            bool backwards = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+            CommitInlineEdit(advanceToNextRow: false);
+
+            if (TryFindNextEditableCell(currentRow, currentCol, backwards, out var nextRow, out int nextCol))
+                BeginInlineEdit(nextRow, nextCol);
+            else
+                FocusGrid();
+
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelInlineEdit();
+            FocusGrid();
+            e.Handled = true;
+        }
+    }
+
+    private void OnGridKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (InlineEditorHost.IsVisible)
+            return;
+
+        if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control)
+        {
+            _ = CopySelectedCellAsync();
+            e.Handled = true;
+        }
+        else if ((e.Key == Key.F2 || (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None))
+            && IsEditable
+            && RowsListBox.SelectedItem is ResultRowItem row)
+        {
+            int targetCol = SelectedColumnIndex >= 0
+                ? SelectedColumnIndex
+                : (TryFindPreferredInsertColumn(out int firstCol) ? firstCol : -1);
+            if (targetCol >= 0)
+                BeginInlineEdit(row, targetCol);
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down && RowItems.Count > 0 && Columns.Count > 0)
+        {
+            int rowIdx = RowsListBox.SelectedItem is ResultRowItem sel ? sel.DisplayRowIndex : 0;
+            int colIdx = SelectedColumnIndex >= 0 ? SelectedColumnIndex : 0;
+
+            switch (e.Key)
+            {
+                case Key.Left:
+                    colIdx = Math.Max(0, colIdx - 1);
+                    break;
+                case Key.Right:
+                    colIdx = Math.Min(Columns.Count - 1, colIdx + 1);
+                    break;
+                case Key.Up:
+                    rowIdx = Math.Max(0, rowIdx - 1);
+                    break;
+                case Key.Down:
+                    rowIdx = Math.Min(RowItems.Count - 1, rowIdx + 1);
+                    break;
+            }
+
+            var targetRow = RowItems[rowIdx];
+            RowsListBox.ScrollIntoView(targetRow);
+            SelectCell(targetRow, colIdx);
+            EnsureColumnVisible(colIdx);
+            e.Handled = true;
+        }
+    }
+
+    private void BuildContextMenu()
+    {
+        var copyCell = new MenuItem { Header = "Copy Cell" };
+        copyCell.Click += async (_, _) => await CopySelectedCellAsync();
+
+        var copyRowCsv = new MenuItem { Header = "Copy Row as CSV" };
+        copyRowCsv.Click += async (_, _) => await CopySelectedRowCsvAsync();
+
+        var copyRowJson = new MenuItem { Header = "Copy Row as JSON" };
+        copyRowJson.Click += async (_, _) => await CopySelectedRowJsonAsync();
+
+        var editCell = new MenuItem { Header = "Edit Cell (F2)" };
+        editCell.Click += (_, _) =>
+        {
+            if (!IsEditable || RowsListBox.SelectedItem is not ResultRowItem row || SelectedColumnIndex < 0)
+                return;
+            int col = SelectedColumnIndex;
+            Dispatcher.UIThread.Post(() => BeginInlineEdit(row, col), DispatcherPriority.Background);
+        };
+
+        var setNull = new MenuItem { Header = "Set Cell to NULL" };
+        setNull.Click += (_, _) =>
+        {
+            if (!IsEditable || RowsListBox.SelectedItem is not ResultRowItem row || SelectedColumnIndex < 0)
+                return;
+            if (Columns[SelectedColumnIndex].IsReadOnly || IsRowDeleted(row))
+                return;
+            CellEditCommitted?.Invoke(this, new CellEditCommittedEventArgs(row, SelectedColumnIndex, null, SetNull: true));
+            RedrawRows();
+        };
+
+        var deleteRow = new MenuItem { Header = "Toggle Delete Row" };
+        deleteRow.Click += (_, _) =>
+        {
+            if (!IsEditable || RowsListBox.SelectedItem is not ResultRowItem row)
+                return;
+            ToggleDeleteRowRequested?.Invoke(this, row);
+            RedrawRows();
+        };
+
+        var menu = new ContextMenu();
+        menu.Items.Add(copyCell);
+        menu.Items.Add(copyRowCsv);
+        menu.Items.Add(copyRowJson);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(editCell);
+        menu.Items.Add(setNull);
+        menu.Items.Add(deleteRow);
+
+        menu.Opening += (_, _) =>
+        {
+            var row = RowsListBox.SelectedItem as ResultRowItem;
+            bool hasRow = row is not null;
+            bool hasCell = hasRow && SelectedColumnIndex >= 0 && SelectedColumnIndex < Columns.Count;
+            bool canEditCell = IsEditable && hasCell && row is not null && !IsRowDeleted(row) && !Columns[SelectedColumnIndex].IsReadOnly;
+            copyCell.IsEnabled = hasCell;
+            copyRowCsv.IsEnabled = hasRow;
+            copyRowJson.IsEnabled = hasRow;
+            editCell.IsEnabled = canEditCell;
+            setNull.IsEnabled = canEditCell;
+            deleteRow.IsEnabled = IsEditable && hasRow;
+        };
+
+        RowsListBox.ContextMenu = menu;
+    }
+
+    private async Task CopySelectedCellAsync()
+    {
+        if (RowsListBox.SelectedItem is not ResultRowItem row || SelectedColumnIndex < 0)
+            return;
+
+        var val = GetEffectiveValue(row, SelectedColumnIndex, out bool isNull);
+        var text = isNull ? "NULL" : DataExporter.FormatCellDisplay(val);
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+            await clipboard.SetTextAsync(text);
+    }
+
+    private async Task CopySelectedRowCsvAsync()
+    {
+        if (Result is null || RowsListBox.SelectedItem is not ResultRowItem row)
+            return;
+
+        var values = ResolveEffectiveRowArray(row);
+        var csv = DataExporter.RowToCsv(Result, values, CsvExportOptions);
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+            await clipboard.SetTextAsync(csv);
+    }
+
+    private async Task CopySelectedRowJsonAsync()
+    {
+        if (Result is null || RowsListBox.SelectedItem is not ResultRowItem row)
+            return;
+
+        var values = ResolveEffectiveRowArray(row);
+        var json = DataExporter.RowToJson(Result, values);
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+            await clipboard.SetTextAsync(json);
+    }
+
+    private object?[] ResolveEffectiveRowArray(ResultRowItem row)
+    {
+        var arr = new object?[Columns.Count];
+        for (int i = 0; i < Columns.Count; i++)
+            arr[i] = GetEffectiveValue(row, i, out _);
+        return arr;
+    }
+}
+
+public sealed class ResultRowControl : Control
+{
+    public static readonly StyledProperty<ResultRowItem?> RowItemProperty =
+        AvaloniaProperty.Register<ResultRowControl, ResultRowItem?>(nameof(RowItem));
+
+    public ResultRowItem? RowItem
+    {
+        get => GetValue(RowItemProperty);
+        set => SetValue(RowItemProperty, value);
+    }
+
+    static ResultRowControl()
+    {
+        AffectsRender<ResultRowControl>(RowItemProperty);
+        AffectsMeasure<ResultRowControl>(RowItemProperty);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var item = RowItem;
+        if (item is null)
+            return new Size(0, VirtualizedResultGrid.RowHeight);
+
+        double width = item.Owner.EffectiveRowNumberColumnWidth + item.Owner.Columns.Sum(c => c.Width);
+        return new Size(width, item.Owner.EffectiveRowHeight);
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var item = RowItem;
+        if (item is null)
+            return;
+
+        var pos = e.GetPosition(this);
+        int colIndex = HitTestColumn(item.Owner, pos.X);
+        var props = e.GetCurrentPoint(this).Properties;
+
+        if (props.IsLeftButtonPressed || props.IsRightButtonPressed)
+            item.Owner.SelectCell(item, colIndex);
+
+        if (e.ClickCount == 2 && props.IsLeftButtonPressed && colIndex >= 0)
+        {
+            item.Owner.BeginInlineEdit(item, colIndex, this);
+            e.Handled = true;
+        }
+    }
+
+    private static int HitTestColumn(VirtualizedResultGrid grid, double x)
+    {
+        double cursor = grid.EffectiveRowNumberColumnWidth;
+        if (x < cursor)
+            return -1;
+
+        for (int i = 0; i < grid.Columns.Count; i++)
+        {
+            double w = grid.Columns[i].Width;
+            if (x <= cursor + w)
+                return i;
+            cursor += w;
+        }
+        return -1;
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        var item = RowItem;
+        if (item is null)
+            return;
+
+        var grid = item.Owner;
+        var palette = ThemeManager.CurrentPalette;
+        double h = Bounds.Height > 0 ? Bounds.Height : grid.EffectiveRowHeight;
+        double rowNumWidth = grid.EffectiveRowNumberColumnWidth;
+        double totalW = rowNumWidth + grid.Columns.Sum(c => c.Width);
+        double fontSize = Math.Clamp(grid.GridFontSize, AppSettings.MinFontSize, AppSettings.MaxFontSize);
+        double rowNumFontSize = Math.Max(9, fontSize - 1);
+
+        bool isRowSelected = grid.SelectedRowDisplayIndex == item.DisplayRowIndex;
+        bool isDeleted = grid.IsRowDeleted(item);
+
+        // Row background
+        Color rowBgColor = item.IsInserted
+            ? palette.GridInsertedBg
+            : isDeleted
+                ? palette.GridDeletedBg
+                : isRowSelected
+                    ? palette.GridSelectedBg
+                    : (item.DisplayRowIndex % 2 == 1 ? palette.GridAltRowBg : palette.SurfaceBg);
+
+        context.FillRectangle(new SolidColorBrush(rowBgColor), new Rect(0, 0, totalW, h));
+
+        var borderPen = new Pen(new SolidColorBrush(palette.BorderSubtle), 1);
+        var textPrimaryBrush = new SolidColorBrush(palette.TextPrimary);
+        var textSecondaryBrush = new SolidColorBrush(palette.TextSecondary);
+        var numberBrush = new SolidColorBrush(palette.SqlNumber);
+        var nullBrush = new SolidColorBrush(palette.GridNullFg);
+        var dirtyBrush = new SolidColorBrush(palette.GridDirtyBg);
+        var accentPen = new Pen(new SolidColorBrush(palette.Accent), 1.5);
+
+        // Row number cell
+        context.FillRectangle(new SolidColorBrush(palette.GridHeaderBg), new Rect(0, 0, rowNumWidth, h));
+        var rowLabel = item.IsInserted ? "+" : (item.DisplayRowIndex + 1).ToString(CultureInfo.InvariantCulture);
+        var rowNumText = new FormattedText(rowLabel, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, grid.CellTypeface, rowNumFontSize, textSecondaryBrush);
+        double numX = Math.Max(4, (rowNumWidth - rowNumText.Width) / 2);
+        context.DrawText(rowNumText, new Point(numX, (h - rowNumText.Height) / 2));
+        context.DrawLine(borderPen, new Point(rowNumWidth, 0), new Point(rowNumWidth, h));
+
+        // Data cells
+        double x = rowNumWidth;
+        for (int c = 0; c < grid.Columns.Count; c++)
+        {
+            double colW = grid.Columns[c].Width;
+            bool isNumericCol = grid.Columns[c].IsNumeric;
+            var cellRect = new Rect(x, 0, colW, h);
+
+            if (!isDeleted && grid.IsCellDirty(item, c))
+                context.FillRectangle(dirtyBrush, cellRect);
+
+            if (isRowSelected && grid.SelectedColumnIndex == c)
+                context.DrawRectangle(accentPen, new Rect(x + 1, 1, Math.Max(1, colW - 2), Math.Max(1, h - 2)));
+
+            var val = grid.GetEffectiveValue(item, c, out bool isNull);
+            var display = isNull ? "NULL" : DataExporter.FormatCellDisplay(val);
+            if (display.Length > 200)
+                display = display[..200] + "…";
+            display = display.Replace('\r', ' ').Replace('\n', ' ');
+
+            var cellBrush = isNull
+                ? nullBrush
+                : (isNumericCol ? numberBrush : textPrimaryBrush);
+
+            var ft = new FormattedText(
+                display,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                isNull ? grid.NullTypeface : grid.CellTypeface,
+                fontSize,
+                cellBrush)
+            {
+                MaxTextWidth = Math.Max(4, colW - 14),
+                MaxTextHeight = h,
+                MaxLineCount = 1,
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+
+            double textY = (h - ft.Height) / 2;
+            double textX = isNumericCol
+                ? Math.Max(x + 7, x + colW - 7 - ft.Width)
+                : x + 7;
+            context.DrawText(ft, new Point(textX, textY));
+
+            if (isDeleted)
+                context.DrawLine(new Pen(textSecondaryBrush, 1), new Point(x + 6, h / 2), new Point(x + colW - 6, h / 2));
+
+            x += colW;
+            context.DrawLine(borderPen, new Point(x, 0), new Point(x, h));
+        }
+
+        // Bottom row line
+        context.DrawLine(borderPen, new Point(0, h - 0.5), new Point(totalW, h - 0.5));
+    }
+}

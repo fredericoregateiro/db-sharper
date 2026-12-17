@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DbSharper.ViewModels"
+        x:Class="DbSharper.Views.SqlPreviewDialog"
+        x:DataType="vm:SqlPreviewDialogViewModel"
+        Title="Preview &amp; Apply Changes"
+        Icon="/Assets/app-icon.ico"
+        Width="680"
+        Height="460"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="18" RowSpacing="12">
+        <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock Text="Review Generated SQL Transaction"
+                       FontSize="16"
+                       FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}"
+                       FontSize="12.5"
+                       Foreground="{DynamicResource TextSecondaryBrush}" />
+        </StackPanel>
+
+        <Border Grid.Row="1"
+                Background="{DynamicResource EditorBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8">
+            <TextBox Text="{Binding PreviewSql}"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     FontFamily="Cascadia Code, Consolas, monospace"
+                     FontSize="12.5"
+                     Background="Transparent"
+                     BorderThickness="0" />
+        </Border>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+            <Button Classes="toolbar-btn" Content="Cancel" Click="OnCancelClick" />
+            <Button Classes="primary-btn" Content="Execute Transaction" Click="OnConfirmClick" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+             xmlns:local="using:DbSharper.Controls"
+             x:Class="DbSharper.Controls.SqlCodeEditor"
+             x:DataType="local:SqlCodeEditor">
+    <Border BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,0,0,1"
+            Background="{DynamicResource EditorBgBrush}">
+        <ae:TextEditor x:Name="Editor"
+                       ShowLineNumbers="True"
+                       WordWrap="False"
+                       Padding="8,6"
+                       Background="Transparent"
+                       Foreground="{DynamicResource EditorFgBrush}"
+                       HorizontalScrollBarVisibility="Auto"
+                       VerticalScrollBarVisibility="Auto" />
+    </Border>
+</UserControl>

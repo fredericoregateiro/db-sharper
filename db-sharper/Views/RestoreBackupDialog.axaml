@@ -1,0 +1,226 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DbSharper.ViewModels"
+        x:Class="DbSharper.Views.RestoreBackupDialog"
+        x:DataType="vm:RestoreBackupDialogViewModel"
+        Title="Restore Backup"
+        Icon="/Assets/app-icon.ico"
+        Width="660"
+        Height="620"
+        MinWidth="580"
+        MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+
+    <Grid RowDefinitions="*,Auto" Margin="18" RowSpacing="12">
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Restore Backup"
+                               FontSize="17"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Restore a .sql, .sql.gz, PostgreSQL .dump, or SQLite .sqlite backup into a target connection."
+                               FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <!-- Backup File -->
+                <Border Classes="settings-card" Padding="14">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="BACKUP FILE"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBox Grid.Column="0"
+                                     Classes="compact"
+                                     Text="{Binding InputFilePath}"
+                                     PlaceholderText="Select .sql, .sql.gz, .dump, or .sqlite file..."
+                                     IsEnabled="{Binding !IsRunning}" />
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Browse..."
+                                    Command="{Binding BrowseInputFileCommand}"
+                                    IsEnabled="{Binding !IsRunning}" />
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Detected format:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Text="{Binding DetectedFormatLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Target Connection & Database -->
+                <Border Classes="settings-card" Padding="14">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="TARGET SERVER &amp; DATABASE"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock Text="Target Connection" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <ComboBox ItemsSource="{Binding AvailableConnections}"
+                                          SelectedItem="{Binding SelectedConnection}"
+                                          HorizontalAlignment="Stretch"
+                                          IsEnabled="{Binding !IsRunning}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:ConnectionItemViewModel">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Border Width="8" Height="8" CornerRadius="4" Background="{Binding AccentBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding AccessModeLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="Target Mode" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <ComboBox ItemsSource="{Binding TargetModeOptions}"
+                                          SelectedItem="{Binding SelectedTargetModeOption}"
+                                          HorizontalAlignment="Stretch"
+                                          IsEnabled="{Binding !IsRunning}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Spacing="4" IsVisible="{Binding IsServerEngine}">
+                            <TextBlock Text="Target Database Name" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <TextBox Grid.Column="0"
+                                         Classes="compact"
+                                         Text="{Binding TargetDatabaseName}"
+                                         PlaceholderText="Enter new or existing database name..."
+                                         IsEnabled="{Binding !IsRunning}" />
+                                <Button Grid.Column="1"
+                                        Classes="toolbar-btn"
+                                        Content="Existing ▾"
+                                        IsEnabled="{Binding HasExistingDatabases}">
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedRight">
+                                            <ScrollViewer MaxHeight="220" Width="220">
+                                                <ItemsControl ItemsSource="{Binding ExistingDatabases}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="x:String">
+                                                            <Button Classes="flyout-item-btn" Click="OnExistingDbPickClick">
+                                                                <TextBlock Text="{Binding}" FontSize="12.5" />
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                                <Button Grid.Column="2"
+                                        Classes="toolbar-btn"
+                                        Content="↻"
+                                        Padding="9,4"
+                                        Command="{Binding RefreshDatabasesCommand}"
+                                        IsEnabled="{Binding !IsRunning}" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock Text="Restore Engine" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <ComboBox ItemsSource="{Binding MethodOptions}"
+                                          SelectedItem="{Binding SelectedMethodOption}"
+                                          HorizontalAlignment="Stretch"
+                                          IsEnabled="{Binding !IsRunning}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Bottom" Margin="0,0,0,4">
+                                <CheckBox Content="Stop on first error"
+                                          IsChecked="{Binding StopOnError}"
+                                          IsEnabled="{Binding !IsRunning}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasFile}">
+                            <TextBlock Text="Resolved engine:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Text="{Binding EffectiveMethodHint}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Blocking / Safety Banners -->
+                <Border IsVisible="{Binding HasBlockingError}"
+                        Background="#451A1A"
+                        BorderBrush="#EF4444"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8">
+                    <TextBlock Text="{Binding BlockingError}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="#FCA5A5" />
+                </Border>
+
+                <Border IsVisible="{Binding HasSafetyWarning}"
+                        Background="#422006"
+                        BorderBrush="#F59E0B"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8">
+                    <TextBlock Text="{Binding SafetyWarning}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="#FDE68A" />
+                </Border>
+
+                <!-- Progress & Log -->
+                <Border Classes="settings-card" Padding="14">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{Binding StatusText}"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap" />
+
+                        <ProgressBar Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding ProgressPercent}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                     Height="6" />
+
+                        <TextBox IsVisible="{Binding HasLogText}"
+                                 Text="{Binding LogText}"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MaxHeight="120"
+                                 FontFamily="Cascadia Code, Consolas, monospace"
+                                 FontSize="11.5"
+                                 Background="{DynamicResource EditorBgBrush}"
+                                 BorderBrush="{DynamicResource BorderSubtleBrush}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <Button Grid.Column="1"
+                    Classes="danger-btn"
+                    Content="Cancel Restore"
+                    IsVisible="{Binding IsRunning}"
+                    Command="{Binding CancelRestoreCommand}" />
+            <Button Grid.Column="2"
+                    Classes="toolbar-btn"
+                    Content="Close"
+                    IsEnabled="{Binding !IsRunning}"
+                    Click="OnCloseClick" />
+            <Button Grid.Column="3"
+                    Classes="primary-btn"
+                    Content="Start Restore"
+                    IsEnabled="{Binding CanStartRestore}"
+                    Command="{Binding StartRestoreCommand}" />
+        </Grid>
+    </Grid>
+</Window>

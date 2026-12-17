@@ -1,0 +1,38 @@
+﻿<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DbSharper.App"
+             RequestedThemeVariant="Dark">
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="AppBgBrush" Color="#121316" />
+            <SolidColorBrush x:Key="SurfaceBgBrush" Color="#191B20" />
+            <SolidColorBrush x:Key="SidebarBgBrush" Color="#15171B" />
+            <SolidColorBrush x:Key="PanelHeaderBgBrush" Color="#1F2229" />
+            <SolidColorBrush x:Key="InputBgBrush" Color="#101216" />
+            <SolidColorBrush x:Key="BorderSubtleBrush" Color="#2B2F3A" />
+            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#E6E9EF" />
+            <SolidColorBrush x:Key="TextSecondaryBrush" Color="#949BA8" />
+            <SolidColorBrush x:Key="AccentBrush" Color="#3B82F6" />
+            <SolidColorBrush x:Key="GridHeaderBgBrush" Color="#1D2027" />
+            <SolidColorBrush x:Key="GridAltRowBrush" Color="#16181D" />
+            <SolidColorBrush x:Key="GridSelectedBgBrush" Color="#223452" />
+            <SolidColorBrush x:Key="GridDirtyBgBrush" Color="#453212" />
+            <SolidColorBrush x:Key="GridInsertedBgBrush" Color="#133622" />
+            <SolidColorBrush x:Key="GridDeletedBgBrush" Color="#3F181D" />
+            <SolidColorBrush x:Key="GridNullFgBrush" Color="#6F7787" />
+            <SolidColorBrush x:Key="EditorBgBrush" Color="#14161A" />
+            <SolidColorBrush x:Key="EditorFgBrush" Color="#E6E9EF" />
+
+            <!-- Compatibility bridge: AvaloniaEdit 12 Fluent theme expects Fluent v1's ToolTipBorderThemeThickness
+                 (renamed to ToolTipThemeBorderThickness in Avalonia.Themes.Fluent2). -->
+            <Thickness x:Key="ToolTipBorderThemeThickness">1</Thickness>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.Styles>
+        <Fluent2Theme />
+        <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+        <StyleInclude Source="/Styles/AppStyles.axaml" />
+    </Application.Styles>
+</Application>

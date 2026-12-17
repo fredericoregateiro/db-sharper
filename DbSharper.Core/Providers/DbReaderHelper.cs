@@ -1,0 +1,345 @@
+using System.Data.Common;
+using System.Diagnostics;
+using DbSharper.Core.Models;
+using DbSharper.Core.Sql;
+
+namespace DbSharper.Core.Providers;
+
+internal sealed class EditableTableMetadata
+{
+    public string? SourceSchema { get; init; }
+    public string? SourceTable { get; init; }
+    public IReadOnlySet<string>? PrimaryKeyColumnNames { get; init; }
+    public IReadOnlySet<string>? TableColumnNames { get; init; }
+    public EditableTargetAnalysis? Analysis { get; init; }
+    public string? ReadOnlyReason { get; init; }
+}
+
+internal static class DbReaderHelper
+{
+    public static Task<QueryResult> ReadResultAsync(
+        DbCommand cmd,
+        string executedSql,
+        int maxRows,
+        CancellationToken ct,
+        string? sourceSchema = null,
+        string? sourceTable = null,
+        IReadOnlySet<string>? primaryKeyColumnNames = null,
+        long? totalRowCount = null,
+        int limit = 0,
+        int offset = 0)
+    {
+        var metadata = new EditableTableMetadata
+        {
+            SourceSchema = sourceSchema,
+            SourceTable = sourceTable,
+            PrimaryKeyColumnNames = primaryKeyColumnNames
+        };
+
+        return ReadResultAsync(cmd, executedSql, maxRows, ct, metadata, totalRowCount, limit, offset);
+    }
+
+    public static async Task<QueryResult> ReadResultAsync(
+        DbCommand cmd,
+        string executedSql,
+        int maxRows,
+        CancellationToken ct,
+        EditableTableMetadata? editableMetadata,
+        long? totalRowCount = null,
+        int limit = 0,
+        int offset = 0)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+            var columns = new List<QueryColumn>();
+            var pkIndices = new List<int>();
+            var matchedPkNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var sourceSchema = editableMetadata?.SourceSchema;
+            var sourceTable = editableMetadata?.SourceTable;
+            var pkSet = editableMetadata?.PrimaryKeyColumnNames;
+            var tableCols = editableMetadata?.TableColumnNames;
+            var analysis = editableMetadata?.Analysis;
+            bool hasTargetTable = !string.IsNullOrWhiteSpace(sourceTable) && string.IsNullOrWhiteSpace(editableMetadata?.ReadOnlyReason);
+
+            if (reader.FieldCount > 0)
+            {
+                int fieldCount = reader.FieldCount;
+                var colNames = new string[fieldCount];
+                var baseColNames = new string?[fieldCount];
+                var isReadOnlyFlags = new bool[fieldCount];
+                var isPkFlags = new bool[fieldCount];
+                var resolvedDataTypes = new string[fieldCount];
+                var fieldTypes = new Type?[fieldCount];
+                var refinedFromRow = new bool[fieldCount];
+
+                for (int i = 0; i < fieldCount; i++)
+                {
+                    var colName = reader.GetName(i);
+                    colNames[i] = colName;
+
+                    ResolveColumnMapping(
+                        i,
+                        colName,
+                        hasTargetTable,
+                        analysis,
+                        tableCols,
+                        out var baseColName,
+                        out var isReadOnly);
+
+                    baseColNames[i] = baseColName;
+                    isReadOnlyFlags[i] = isReadOnly;
+
+                    var isPk = !isReadOnly
+                        && !string.IsNullOrWhiteSpace(baseColName)
+                        && pkSet is not null
+                        && pkSet.Contains(baseColName);
+
+                    isPkFlags[i] = isPk;
+                    if (isPk)
+                    {
+                        pkIndices.Add(i);
+                        matchedPkNames.Add(baseColName!);
+                    }
+
+                    resolvedDataTypes[i] = SafeGetDataTypeName(reader, i);
+                    fieldTypes[i] = SafeGetFieldType(reader, i);
+                }
+
+                string? readOnlyReason;
+                if (!string.IsNullOrWhiteSpace(editableMetadata?.ReadOnlyReason))
+                {
+                    pkIndices.Clear();
+                    readOnlyReason = editableMetadata.ReadOnlyReason;
+                }
+                else if (string.IsNullOrWhiteSpace(sourceTable))
+                {
+                    pkIndices.Clear();
+                    readOnlyReason = "Result is not bound to a single editable table.";
+                }
+                else if (pkSet is null || pkSet.Count == 0)
+                {
+                    pkIndices.Clear();
+                    readOnlyReason = $"Table '{sourceTable}' has no primary key.";
+                }
+                else if (matchedPkNames.Count < pkSet.Count)
+                {
+                    var missing = pkSet
+                        .Where(pk => !matchedPkNames.Contains(pk))
+                        .OrderBy(pk => pk, StringComparer.OrdinalIgnoreCase);
+                    pkIndices.Clear();
+                    readOnlyReason = $"Primary key column(s) missing from SELECT: {string.Join(", ", missing)}.";
+                }
+                else
+                {
+                    readOnlyReason = null;
+                }
+
+                var rows = new List<object?[]>();
+                bool hasMore = false;
+                int effectiveLimit = maxRows <= 0 ? int.MaxValue : maxRows;
+
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    if (rows.Count >= effectiveLimit)
+                    {
+                        hasMore = true;
+                        break;
+                    }
+
+                    var row = new object?[fieldCount];
+                    for (int i = 0; i < fieldCount; i++)
+                    {
+                        var val = await reader.IsDBNullAsync(i, ct).ConfigureAwait(false)
+                            ? null
+                            : reader.GetValue(i);
+                        row[i] = val;
+
+                        if (!refinedFromRow[i] && val is not null && ColumnTypeHelper.IsGenericOrEmptyTypeName(resolvedDataTypes[i]))
+                        {
+                            var rowTypeName = SafeGetDataTypeName(reader, i);
+                            if (!ColumnTypeHelper.IsGenericOrEmptyTypeName(rowTypeName))
+                            {
+                                resolvedDataTypes[i] = rowTypeName;
+                            }
+                            else
+                            {
+                                var inferred = ColumnTypeHelper.InferTypeNameFromValue(val);
+                                if (!string.IsNullOrEmpty(inferred))
+                                    resolvedDataTypes[i] = inferred;
+                            }
+                            refinedFromRow[i] = true;
+                        }
+                    }
+                    rows.Add(row);
+                }
+
+                for (int i = 0; i < fieldCount; i++)
+                {
+                    var dataTypeName = resolvedDataTypes[i];
+                    if (ColumnTypeHelper.IsGenericOrEmptyTypeName(dataTypeName))
+                        dataTypeName = ColumnTypeHelper.InferTypeNameFromClrType(fieldTypes[i]);
+
+                    columns.Add(new QueryColumn
+                    {
+                        Name = colNames[i],
+                        BaseColumnName = baseColNames[i],
+                        DataTypeName = dataTypeName,
+                        Ordinal = i,
+                        IsPrimaryKey = isPkFlags[i],
+                        IsNullable = true,
+                        IsReadOnly = isReadOnlyFlags[i]
+                    });
+                }
+
+                sw.Stop();
+                return new QueryResult
+                {
+                    Columns = columns,
+                    Rows = rows,
+                    RowsAffected = reader.RecordsAffected >= 0 ? reader.RecordsAffected : rows.Count,
+                    Elapsed = sw.Elapsed,
+                    ExecutedSql = executedSql,
+                    HasMoreRows = hasMore,
+                    SourceSchema = sourceSchema,
+                    SourceTable = sourceTable,
+                    PrimaryKeyColumnIndices = pkIndices.ToArray(),
+                    TotalRowCount = totalRowCount,
+                    Limit = limit,
+                    Offset = offset,
+                    ReadOnlyReason = readOnlyReason
+                };
+            }
+            else
+            {
+                sw.Stop();
+                return new QueryResult
+                {
+                    RowsAffected = Math.Max(0, reader.RecordsAffected),
+                    Elapsed = sw.Elapsed,
+                    ExecutedSql = executedSql
+                };
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            sw.Stop();
+            return new QueryResult
+            {
+                Elapsed = sw.Elapsed,
+                ExecutedSql = executedSql,
+                ErrorMessage = ex.Message
+            };
+        }
+    }
+
+    private static void ResolveColumnMapping(
+        int ordinal,
+        string colName,
+        bool hasTargetTable,
+        EditableTargetAnalysis? analysis,
+        IReadOnlySet<string>? tableCols,
+        out string? baseColumnName,
+        out bool isReadOnly)
+    {
+        if (!hasTargetTable)
+        {
+            baseColumnName = null;
+            isReadOnly = true;
+            return;
+        }
+
+        if (analysis is { IsCandidate: true })
+        {
+            if (!analysis.HasWildcard && ordinal < analysis.Projections.Count)
+            {
+                var proj = analysis.Projections[ordinal];
+                if (proj.IsReadOnly || string.IsNullOrWhiteSpace(proj.BaseColumnName))
+                {
+                    baseColumnName = null;
+                    isReadOnly = true;
+                    return;
+                }
+
+                if (tableCols is not null && !tableCols.Contains(proj.BaseColumnName))
+                {
+                    baseColumnName = null;
+                    isReadOnly = true;
+                    return;
+                }
+
+                baseColumnName = proj.BaseColumnName;
+                isReadOnly = false;
+                return;
+            }
+
+            // Wildcard present (e.g., SELECT * or SELECT *, expr AS alias)
+            var explicitMatch = analysis.Projections.FirstOrDefault(p =>
+                !p.IsWildcard && string.Equals(p.OutputAlias, colName, StringComparison.OrdinalIgnoreCase));
+
+            if (explicitMatch is not null)
+            {
+                if (explicitMatch.IsReadOnly || string.IsNullOrWhiteSpace(explicitMatch.BaseColumnName)
+                    || (tableCols is not null && !tableCols.Contains(explicitMatch.BaseColumnName)))
+                {
+                    baseColumnName = null;
+                    isReadOnly = true;
+                    return;
+                }
+
+                baseColumnName = explicitMatch.BaseColumnName;
+                isReadOnly = false;
+                return;
+            }
+
+            if (tableCols is null || tableCols.Contains(colName))
+            {
+                baseColumnName = colName;
+                isReadOnly = false;
+                return;
+            }
+
+            baseColumnName = null;
+            isReadOnly = true;
+            return;
+        }
+
+        // BrowseTable (no explicit SQL projection analysis)
+        if (tableCols is not null && !tableCols.Contains(colName))
+        {
+            baseColumnName = null;
+            isReadOnly = true;
+            return;
+        }
+
+        baseColumnName = colName;
+        isReadOnly = false;
+    }
+
+    private static string SafeGetDataTypeName(DbDataReader reader, int ordinal)
+    {
+        try
+        {
+            return reader.GetDataTypeName(ordinal) ?? string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static Type? SafeGetFieldType(DbDataReader reader, int ordinal)
+    {
+        try
+        {
+            return reader.GetFieldType(ordinal);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

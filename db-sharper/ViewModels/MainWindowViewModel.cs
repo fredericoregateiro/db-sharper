@@ -1,0 +1,1653 @@
+using System.Collections.ObjectModel;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DbSharper.Core.Export;
+using DbSharper.Core.Models;
+using DbSharper.Core.Providers;
+using DbSharper.Core.Sql;
+using DbSharper.Core.Storage;
+using DbSharper.Core.Transfer;
+using DbSharper.Theming;
+
+namespace DbSharper.ViewModels;
+
+public sealed record DatabaseOptionViewModel(string Name, bool IsSelected);
+
+public partial class MainWindowViewModel : ObservableObject
+{
+    private readonly AppStorageService _storage;
+    private readonly ScriptFileStore _scriptStore = new();
+    private readonly Dictionary<string, string> _lastDatabasesByConnection = new(StringComparer.OrdinalIgnoreCase);
+    private WorkspaceSession _workspaceSession = new();
+    private DatabaseScopeKey _activeWorkspaceScope = DatabaseScopeKey.Disconnected;
+    private int _queryCounter = 1;
+    private bool _isLoadingState;
+    private bool _isSwitchingWorkspace;
+    private CancellationTokenSource? _autoSaveCts;
+    private const int AutoSaveDebounceMs = 600;
+
+    public AppStorageService Storage => _storage;
+    public IDatabaseSession? ActiveSession { get; private set; }
+    public ConnectionProfile? ActiveProfile => ActiveSession?.Profile;
+    public DatabaseSchema? CurrentSchema { get; private set; }
+    public SettingsViewModel Settings { get; }
+
+    public ObservableCollection<ConnectionItemViewModel> Connections { get; } = [];
+    public ObservableCollection<ConnectionItemViewModel> FilteredQuickConnections { get; } = [];
+    public ObservableCollection<string> AvailableDatabases { get; } = [];
+    public ObservableCollection<DatabaseOptionViewModel> FilteredDatabases { get; } = [];
+    public ObservableCollection<SchemaTreeNodeViewModel> SchemaTree { get; } = [];
+    public ObservableCollection<QueryTabViewModel> Tabs { get; } = [];
+    public ObservableCollection<QueryHistoryEntry> FilteredHistory { get; } = [];
+    private readonly List<QueryHistoryEntry> _allHistory = [];
+
+    public IReadOnlyList<string> ThemeNames { get; } = ThemeManager.Palettes.Select(p => p.Name).ToList();
+
+    [ObservableProperty]
+    public partial ConnectionItemViewModel? SelectedConnection { get; set; }
+
+    [ObservableProperty]
+    public partial QueryTabViewModel? ActiveTab { get; set; }
+
+    [ObservableProperty]
+    public partial string SchemaFilter { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string HistoryFilter { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool ShowHistoryDrawer { get; set; }
+
+    [ObservableProperty]
+    public partial string SelectedThemeName { get; set; } = AppSettings.DefaultThemeName;
+
+    [ObservableProperty]
+    public partial bool IsSettingsOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string EditorFontFamilyName { get; set; } = AppSettings.DefaultEditorFontFamily;
+
+    [ObservableProperty]
+    public partial double EditorFontSize { get; set; } = AppSettings.DefaultEditorFontSize;
+
+    [ObservableProperty]
+    public partial string JsonEditorFontFamilyName { get; set; } = AppSettings.DefaultJsonEditorFontFamily;
+
+    [ObservableProperty]
+    public partial double JsonEditorFontSize { get; set; } = AppSettings.DefaultJsonEditorFontSize;
+
+    [ObservableProperty]
+    public partial string ResultGridFontFamilyName { get; set; } = AppSettings.DefaultResultGridFontFamily;
+
+    [ObservableProperty]
+    public partial double ResultGridFontSize { get; set; } = AppSettings.DefaultResultGridFontSize;
+
+    [ObservableProperty]
+    public partial string CsvSeparator { get; set; } = AppSettings.DefaultCsvSeparator;
+
+    [ObservableProperty]
+    public partial CsvEncoding CsvEncoding { get; set; } = AppSettings.DefaultCsvEncoding;
+
+    [ObservableProperty]
+    public partial bool CsvQuoteTextColumns { get; set; } = AppSettings.DefaultCsvQuoteTextColumns;
+
+    [ObservableProperty]
+    public partial string? ScriptsDirectory { get; set; }
+
+    [ObservableProperty]
+    public partial string? DefaultBackupDirectory { get; set; }
+
+    public CliToolsConfig CliTools { get; private set; } = new();
+
+    public string EffectiveScriptsDirectory => string.IsNullOrWhiteSpace(ScriptsDirectory)
+        ? _storage.DefaultScriptsDirectory
+        : ScriptsDirectory.Trim();
+    public bool IsCustomScriptsDirectory => !string.IsNullOrWhiteSpace(ScriptsDirectory);
+    public string EffectiveBackupDirectory => string.IsNullOrWhiteSpace(DefaultBackupDirectory)
+        ? Path.Combine(_storage.RootDirectory, "backups")
+        : DefaultBackupDirectory.Trim();
+    public bool IsCustomBackupDirectory => !string.IsNullOrWhiteSpace(DefaultBackupDirectory);
+
+    public FontFamily EditorFontFamily => FontHelper.BuildFontFamily(EditorFontFamilyName, FontHelper.EditorFallbackStack);
+    public FontFamily JsonEditorFontFamily => FontHelper.BuildFontFamily(JsonEditorFontFamilyName, FontHelper.EditorFallbackStack);
+    public FontFamily ResultGridFontFamily => FontHelper.BuildFontFamily(ResultGridFontFamilyName, FontHelper.GridFallbackStack);
+    public CsvExportOptions CsvExportOptions => new(CsvSeparator, CsvEncoding, CsvQuoteTextColumns);
+
+    [ObservableProperty]
+    public partial string GlobalStatus { get; set; } = "Ready — connect to a database or create a demo SQLite DB";
+
+    [ObservableProperty]
+    public partial bool IsConnecting { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSidebarVisible { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string ActiveDatabase { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string DatabaseFilter { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ConnectionQuickFilter { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsSwitchingDatabase { get; set; }
+
+    public bool HasActiveConnection => ActiveSession is not null;
+    public bool SupportsDatabaseSwitching => ActiveSession?.SupportsDatabaseSwitching == true;
+    public bool HasActiveDatabase => !string.IsNullOrWhiteSpace(ActiveDatabase);
+    public bool IsDatabasePromptState => HasActiveConnection && SupportsDatabaseSwitching && !HasActiveDatabase;
+    public bool HasAvailableDatabases => AvailableDatabases.Count > 0;
+    public bool HasFilteredDatabases => FilteredDatabases.Count > 0;
+    public bool HasFilteredQuickConnections => FilteredQuickConnections.Count > 0;
+
+    public string QuickConnectionLabel => ActiveProfile?.Name ?? "Select connection";
+    public string QuickDatabaseLabel => ActiveProfile is null
+        ? string.Empty
+        : HasActiveDatabase
+            ? ActiveDatabase
+            : SupportsDatabaseSwitching
+                ? "Select database"
+                : Path.GetFileName(ActiveProfile.FilePath);
+
+    public DatabaseEngine? ActiveEffectiveEngine => ActiveSession?.EffectiveEngine;
+    public bool IsActiveMariaDb => ActiveEffectiveEngine == DatabaseEngine.MariaDb;
+    public bool IsActiveMySql => ActiveEffectiveEngine == DatabaseEngine.MySql;
+    public bool IsActivePostgres => ActiveEffectiveEngine == DatabaseEngine.PostgreSql;
+    public bool IsActiveSqlite => ActiveEffectiveEngine == DatabaseEngine.Sqlite;
+
+    public bool IsModeReadOnly => ActiveProfile?.AccessMode == AccessMode.ReadOnly;
+    public bool IsModeReadWrite => ActiveProfile?.AccessMode == AccessMode.ReadWriteSafe;
+    public bool IsModeFull => ActiveProfile?.AccessMode == AccessMode.Full;
+    public string QuickAccessModeLabel => ActiveProfile?.AccessMode switch
+    {
+        AccessMode.ReadOnly => "Read-only",
+        AccessMode.ReadWriteSafe => "Read-write",
+        AccessMode.Full => "Full access",
+        _ => "Read-write"
+    };
+
+    public string ActiveConnectionTitle => ActiveProfile is null
+        ? "Not connected"
+        : !string.IsNullOrWhiteSpace(ActiveDatabase) && ActiveProfile.Engine != DatabaseEngine.Sqlite
+            ? $"{ActiveProfile.Name}  •  {ActiveProfile.Host}:{ActiveProfile.Port}/{ActiveDatabase}"
+            : $"{ActiveProfile.Name}  •  {ActiveProfile.GetDisplayEndpoint()}";
+    public string ActiveEnvironmentBadge => ActiveProfile?.Environment.ToString().ToUpperInvariant() ?? "OFFLINE";
+    public string ActiveAccessModeBadge => ActiveProfile is null
+        ? "—"
+        : ActiveProfile.AccessMode switch
+        {
+            AccessMode.ReadOnly => "READ-ONLY",
+            AccessMode.ReadWriteSafe => "SAFE R/W",
+            AccessMode.Full => "FULL ACCESS",
+            _ => "SAFE"
+        };
+    public IBrush EnvironmentBannerBrush => ActiveProfile is null
+        ? new SolidColorBrush(Color.Parse("#334155"))
+        : new SolidColorBrush(Color.Parse(ActiveProfile.GetAccentHex()));
+
+    // UI dialog hooks injected by MainWindow
+    public Func<ConnectionDialogViewModel, Task<ConnectionProfile?>>? ShowConnectionDialogAsync { get; set; }
+    public Func<string, Task<string?>>? PromptPasswordAsync { get; set; }
+    public Func<string, string, Task<bool>>? ConfirmSqlPreviewAsync { get; set; }
+    public Func<string, string, string, Task<bool>>? ConfirmDestructiveSqlAsync { get; set; }
+    public Func<string, string, Task<string?>>? PickSaveExportPathAsync { get; set; }
+    public Func<string, Task<string?>>? PickDemoDbSavePathAsync { get; set; }
+    public Func<string, Task>? CopyTextToClipboardAsync { get; set; }
+    public Func<string, Task<string?>>? PickFolderAsync { get; set; }
+    public Func<string, string?, Task<string?>>? PickExecutablePathAsync { get; set; }
+    public Func<BackupDatabaseDialogViewModel, Task>? ShowBackupDialogAsync { get; set; }
+    public Func<RestoreBackupDialogViewModel, Task<bool>>? ShowRestoreDialogAsync { get; set; }
+    public Func<CopyDatabaseDialogViewModel, Task<bool>>? ShowCopyDatabaseDialogAsync { get; set; }
+    public Action<string, bool>? OpenPathInExplorer { get; set; }
+
+    public MainWindowViewModel() : this(new AppStorageService())
+    {
+    }
+
+    public MainWindowViewModel(AppStorageService storage)
+    {
+        _storage = storage;
+        Connections.CollectionChanged += (_, _) => RebuildFilteredQuickConnections();
+        LoadInitialState();
+        Settings = new SettingsViewModel(this);
+    }
+
+    private void LoadInitialState()
+    {
+        _isLoadingState = true;
+        try
+        {
+            var settings = _storage.LoadSettings();
+            SelectedThemeName = settings.ThemeName;
+            ShowHistoryDrawer = settings.ShowHistoryDrawer;
+            EditorFontFamilyName = settings.EditorFontFamily;
+            EditorFontSize = settings.EditorFontSize;
+            JsonEditorFontFamilyName = settings.JsonEditorFontFamily;
+            JsonEditorFontSize = settings.JsonEditorFontSize;
+            ResultGridFontFamilyName = settings.ResultGridFontFamily;
+            ResultGridFontSize = settings.ResultGridFontSize;
+            CsvSeparator = settings.CsvSeparator;
+            CsvEncoding = settings.CsvEncoding;
+            CsvQuoteTextColumns = settings.CsvQuoteTextColumns;
+            ScriptsDirectory = settings.ScriptsDirectory;
+            DefaultBackupDirectory = settings.DefaultBackupDirectory;
+            CliTools = settings.CliTools.Clone();
+            ThemeManager.ApplyTheme(SelectedThemeName);
+
+            foreach (var profile in _storage.LoadConnections())
+                Connections.Add(new ConnectionItemViewModel(profile));
+            RebuildFilteredQuickConnections();
+
+            _allHistory.AddRange(_storage.LoadHistory());
+            RebuildFilteredHistory();
+
+            _workspaceSession = _storage.LoadSession();
+            if (_workspaceSession.LastDatabasesByConnection is { Count: > 0 })
+            {
+                foreach (var kv in _workspaceSession.LastDatabasesByConnection)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                        _lastDatabasesByConnection[kv.Key] = kv.Value;
+                }
+            }
+
+            if (_scriptStore.MigrateLegacySessionIfNeeded(
+                _workspaceSession,
+                EffectiveScriptsDirectory,
+                [.. Connections.Select(c => c.Profile)]))
+            {
+                _storage.SaveSession(_workspaceSession);
+            }
+
+            LoadWorkspaceIntoTabs(DatabaseScopeKey.Disconnected, profile: null, settings.DefaultRowLimit);
+        }
+        finally
+        {
+            _isLoadingState = false;
+        }
+    }
+
+    public async Task RestoreLastConnectionIfSafeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_workspaceSession.ActiveConnectionId))
+            return;
+
+        var conn = Connections.FirstOrDefault(c => c.Id == _workspaceSession.ActiveConnectionId);
+        if (conn is not null && !conn.Profile.PromptForPassword)
+            await ConnectAsync(conn);
+    }
+
+    public void PersistSettings()
+    {
+        var settings = _storage.LoadSettings();
+        settings.ThemeName = SelectedThemeName;
+        settings.ShowHistoryDrawer = ShowHistoryDrawer;
+        settings.EditorFontFamily = EditorFontFamilyName;
+        settings.EditorFontSize = EditorFontSize;
+        settings.JsonEditorFontFamily = JsonEditorFontFamilyName;
+        settings.JsonEditorFontSize = JsonEditorFontSize;
+        settings.ResultGridFontFamily = ResultGridFontFamilyName;
+        settings.ResultGridFontSize = ResultGridFontSize;
+        settings.CsvSeparator = CsvSeparator;
+        settings.CsvEncoding = CsvEncoding;
+        settings.CsvQuoteTextColumns = CsvQuoteTextColumns;
+        settings.ScriptsDirectory = ScriptsDirectory;
+        settings.DefaultBackupDirectory = DefaultBackupDirectory;
+        settings.CliTools = CliTools.Clone();
+        settings.Normalize();
+        _storage.SaveSettings(settings);
+    }
+
+    public void SaveSession()
+    {
+        CancelPendingAutoSave();
+        FlushDirtyTabs();
+        SnapshotCurrentScopeIntoSession();
+        PersistSettings();
+        _storage.SaveSession(_workspaceSession);
+        _storage.SaveHistory(_allHistory);
+    }
+
+    partial void OnSelectedThemeNameChanged(string value)
+    {
+        ThemeManager.ApplyTheme(value);
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnShowHistoryDrawerChanged(bool value)
+    {
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnEditorFontFamilyNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(EditorFontFamily));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnEditorFontSizeChanged(double value)
+    {
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnJsonEditorFontFamilyNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(JsonEditorFontFamily));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnJsonEditorFontSizeChanged(double value)
+    {
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnResultGridFontFamilyNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(ResultGridFontFamily));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnResultGridFontSizeChanged(double value)
+    {
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnCsvSeparatorChanged(string value)
+    {
+        OnPropertyChanged(nameof(CsvExportOptions));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnCsvEncodingChanged(CsvEncoding value)
+    {
+        OnPropertyChanged(nameof(CsvExportOptions));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnCsvQuoteTextColumnsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CsvExportOptions));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnScriptsDirectoryChanged(string? value)
+    {
+        OnPropertyChanged(nameof(EffectiveScriptsDirectory));
+        OnPropertyChanged(nameof(IsCustomScriptsDirectory));
+        foreach (var tab in Tabs)
+            tab.NotifyFilePathChanged();
+    }
+
+    partial void OnDefaultBackupDirectoryChanged(string? value)
+    {
+        OnPropertyChanged(nameof(EffectiveBackupDirectory));
+        OnPropertyChanged(nameof(IsCustomBackupDirectory));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    public void UpdateCliTools(CliToolsConfig updated)
+    {
+        CliTools = updated.Clone().Normalize();
+        PersistSettings();
+    }
+
+    partial void OnSchemaFilterChanged(string value) => RebuildSchemaTree();
+    partial void OnHistoryFilterChanged(string value) => RebuildFilteredHistory();
+    partial void OnDatabaseFilterChanged(string value) => RebuildFilteredDatabases();
+    partial void OnConnectionQuickFilterChanged(string value) => RebuildFilteredQuickConnections();
+    partial void OnActiveDatabaseChanged(string value) => NotifyConnectionMetadataChanged();
+
+    [RelayCommand]
+    private void ToggleSidebar() => IsSidebarVisible = !IsSidebarVisible;
+
+    [RelayCommand]
+    private void AddNewTab()
+    {
+        var tab = new QueryTabViewModel(this, $"Query {_queryCounter++}");
+        Tabs.Add(tab);
+        ActiveTab = tab;
+    }
+
+    [RelayCommand]
+    private Task OpenBackupDialogAsync() => OpenBackupDialogForAsync(null, null);
+
+    [RelayCommand]
+    private Task OpenRestoreDialogAsync() => OpenRestoreDialogForAsync(null, null);
+
+    [RelayCommand]
+    private Task OpenCopyDatabaseDialogAsync() => OpenCopyDatabaseDialogForAsync(null, null);
+
+    public async Task OpenBackupDialogForAsync(ConnectionItemViewModel? preselectedConnection, string? preselectedDatabase)
+    {
+        if (ShowBackupDialogAsync is null)
+            return;
+
+        if (Connections.Count == 0)
+        {
+            GlobalStatus = "Create or connect to a database first before running a backup.";
+            return;
+        }
+
+        var conn = preselectedConnection ?? Connections.FirstOrDefault(c => c.IsConnected) ?? SelectedConnection ?? Connections.FirstOrDefault();
+        var db = !string.IsNullOrWhiteSpace(preselectedDatabase)
+            ? preselectedDatabase
+            : (conn?.IsConnected == true ? ActiveDatabase : conn?.Profile.Database);
+
+        var vm = new BackupDatabaseDialogViewModel(_storage, Connections, CliTools, EffectiveBackupDirectory, conn, db)
+        {
+            PromptPasswordAsync = PromptPasswordAsync,
+            OpenPathInExplorer = OpenPathInExplorer
+        };
+
+        await ShowBackupDialogAsync(vm);
+    }
+
+    public async Task OpenRestoreDialogForAsync(ConnectionItemViewModel? preselectedConnection, string? preselectedDatabase)
+    {
+        if (ShowRestoreDialogAsync is null)
+            return;
+
+        if (Connections.Count == 0)
+        {
+            GlobalStatus = "Create a target connection first before restoring a backup.";
+            return;
+        }
+
+        var conn = preselectedConnection ?? Connections.FirstOrDefault(c => c.IsConnected) ?? SelectedConnection ?? Connections.FirstOrDefault();
+        var db = !string.IsNullOrWhiteSpace(preselectedDatabase)
+            ? preselectedDatabase
+            : (conn?.IsConnected == true ? ActiveDatabase : conn?.Profile.Database);
+
+        var vm = new RestoreBackupDialogViewModel(_storage, Connections, CliTools, conn, db)
+        {
+            PromptPasswordAsync = PromptPasswordAsync,
+            ConfirmDestructiveSqlAsync = ConfirmDestructiveSqlAsync
+        };
+
+        var succeeded = await ShowRestoreDialogAsync(vm);
+        if (succeeded)
+        {
+            GlobalStatus = $"Backup restored into '{vm.TargetDatabaseName}'.";
+            if (!string.IsNullOrWhiteSpace(vm.TargetConnectionId) && vm.TargetConnectionId == ActiveProfile?.Id)
+                await RefreshConnectionContextAsync();
+        }
+    }
+
+    public async Task OpenCopyDatabaseDialogForAsync(ConnectionItemViewModel? preselectedSourceConnection, string? preselectedSourceDatabase)
+    {
+        if (ShowCopyDatabaseDialogAsync is null)
+            return;
+
+        if (Connections.Count == 0)
+        {
+            GlobalStatus = "Create database connections first before copying a database.";
+            return;
+        }
+
+        var conn = preselectedSourceConnection ?? Connections.FirstOrDefault(c => c.IsConnected) ?? SelectedConnection ?? Connections.FirstOrDefault();
+        var db = !string.IsNullOrWhiteSpace(preselectedSourceDatabase)
+            ? preselectedSourceDatabase
+            : (conn?.IsConnected == true ? ActiveDatabase : conn?.Profile.Database);
+
+        var vm = new CopyDatabaseDialogViewModel(_storage, Connections, CliTools, conn, db)
+        {
+            PromptPasswordAsync = PromptPasswordAsync,
+            ConfirmDestructiveSqlAsync = ConfirmDestructiveSqlAsync
+        };
+
+        var succeeded = await ShowCopyDatabaseDialogAsync(vm);
+        if (succeeded)
+        {
+            GlobalStatus = $"Copied database '{vm.SourceDatabase}' → '{vm.TargetDatabase}'.";
+            if (!string.IsNullOrWhiteSpace(vm.TargetConnectionId) && vm.TargetConnectionId == ActiveProfile?.Id)
+                await RefreshConnectionContextAsync();
+        }
+    }
+
+    [RelayCommand]
+    private void CloseTab(QueryTabViewModel? tab)
+    {
+        if (tab is null)
+            return;
+
+        int idx = Tabs.IndexOf(tab);
+        if (idx < 0)
+            return;
+
+        tab.IsFileDirty = false;
+        if (!string.IsNullOrWhiteSpace(tab.RelativeFilePath))
+            _scriptStore.DeleteScript(EffectiveScriptsDirectory, tab.RelativeFilePath);
+
+        bool wasActive = ActiveTab == tab;
+
+        if (Tabs.Count == 1)
+        {
+            var replacement = new QueryTabViewModel(this, $"Query {_queryCounter++}");
+            Tabs.Add(replacement);
+            ActiveTab = replacement;
+            Tabs.Remove(tab);
+        }
+        else
+        {
+            if (wasActive)
+            {
+                int nextIdx = idx > 0 ? idx - 1 : 1;
+                ActiveTab = Tabs[nextIdx];
+            }
+
+            Tabs.Remove(tab);
+
+            if (ActiveTab is null || !Tabs.Contains(ActiveTab))
+                ActiveTab = Tabs[Math.Clamp(idx - 1, 0, Tabs.Count - 1)];
+        }
+
+        SnapshotCurrentScopeIntoSession();
+        _storage.SaveSession(_workspaceSession);
+    }
+
+    [RelayCommand]
+    private void ToggleHistoryDrawer() => ShowHistoryDrawer = !ShowHistoryDrawer;
+
+    [RelayCommand]
+    private void ToggleSettings() => IsSettingsOpen = !IsSettingsOpen;
+
+    [RelayCommand]
+    public void CloseSettings() => IsSettingsOpen = false;
+
+    [RelayCommand]
+    private async Task NewConnectionAsync()
+    {
+        if (ShowConnectionDialogAsync is null)
+            return;
+
+        var vm = new ConnectionDialogViewModel();
+        var result = await ShowConnectionDialogAsync(vm);
+        if (result is null)
+            return;
+
+        _storage.SetEncryptedPassword(result, vm.GetPlainPasswordOrNull());
+        var item = new ConnectionItemViewModel(result);
+        Connections.Add(item);
+        PersistConnections();
+        await ConnectAsync(item);
+    }
+
+    [RelayCommand]
+    private async Task EditConnectionAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null || ShowConnectionDialogAsync is null)
+            return;
+
+        var decrypted = _storage.DecryptPassword(item.Profile);
+        var vm = new ConnectionDialogViewModel(item.Profile, decrypted);
+        var updated = await ShowConnectionDialogAsync(vm);
+        if (updated is null)
+            return;
+
+        if (updated.PromptForPassword)
+            updated.EncryptedPassword = null;
+        else if (!string.IsNullOrEmpty(vm.GetPlainPasswordOrNull()))
+            _storage.SetEncryptedPassword(updated, vm.GetPlainPasswordOrNull());
+        else
+            updated.EncryptedPassword = item.Profile.EncryptedPassword;
+
+        int idx = Connections.IndexOf(item);
+        var newItem = new ConnectionItemViewModel(updated);
+        if (idx >= 0)
+            Connections[idx] = newItem;
+
+        PersistConnections();
+
+        FlushDirtyTabs();
+        if (_scriptStore.TryRenameConnectionFolder(EffectiveScriptsDirectory, _workspaceSession, updated))
+        {
+            if (ActiveProfile?.Id == updated.Id)
+            {
+                var scopeKey = _activeWorkspaceScope.ToStorageKey();
+                if (_workspaceSession.Workspaces.TryGetValue(scopeKey, out var ws))
+                {
+                    foreach (var tab in Tabs)
+                    {
+                        var saved = ws.Tabs.FirstOrDefault(s => string.Equals(s.Id, tab.Id, StringComparison.OrdinalIgnoreCase));
+                        if (saved is not null)
+                        {
+                            tab.RelativeFilePath = saved.RelativeFilePath;
+                            tab.NotifyFilePathChanged();
+                        }
+                    }
+                }
+            }
+            _storage.SaveSession(_workspaceSession);
+        }
+
+        if (ActiveProfile?.Id == updated.Id)
+            await ConnectAsync(newItem);
+    }
+
+    [RelayCommand]
+    private async Task DeleteConnectionAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+
+        if (ActiveProfile?.Id == item.Id)
+            await DisconnectAsync();
+
+        if (_workspaceSession.ConnectionFolderNames.TryGetValue(item.Id, out var folderName))
+        {
+            _scriptStore.DeleteConnectionFolder(EffectiveScriptsDirectory, folderName);
+            _workspaceSession.ConnectionFolderNames.Remove(item.Id);
+        }
+
+        var keysToRemove = _workspaceSession.Workspaces
+            .Where(kv => string.Equals(kv.Value.ConnectionId, item.Id, StringComparison.OrdinalIgnoreCase)
+                || kv.Key.StartsWith(item.Id + "::", StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in keysToRemove)
+            _workspaceSession.Workspaces.Remove(key);
+
+        _lastDatabasesByConnection.Remove(item.Id);
+        _workspaceSession.LastDatabasesByConnection.Remove(item.Id);
+        _storage.SaveSession(_workspaceSession);
+
+        Connections.Remove(item);
+        PersistConnections();
+    }
+
+    [RelayCommand]
+    public void DuplicateConnection(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+
+        var copy = item.Profile.Clone();
+        copy.Id = Guid.NewGuid().ToString("N");
+        copy.Name = $"{item.Profile.Name} (Copy)";
+        copy.CreatedAtUtc = DateTimeOffset.UtcNow;
+        copy.LastConnectedAtUtc = null;
+
+        var newItem = new ConnectionItemViewModel(copy);
+        int idx = Connections.IndexOf(item);
+        if (idx >= 0 && idx + 1 <= Connections.Count)
+            Connections.Insert(idx + 1, newItem);
+        else
+            Connections.Add(newItem);
+
+        PersistConnections();
+    }
+
+    public async Task<(bool Success, string Message)> TestConnectionProfileAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return (false, "No connection selected.");
+
+        string? password = null;
+        if (item.Profile.Engine != DatabaseEngine.Sqlite)
+        {
+            if (item.Profile.PromptForPassword)
+            {
+                if (PromptPasswordAsync is null)
+                    return (false, "Password prompt is unavailable.");
+
+                password = await PromptPasswordAsync(item.Name);
+                if (password is null)
+                    return (false, "Connection test cancelled.");
+            }
+            else
+            {
+                password = _storage.DecryptPassword(item.Profile);
+            }
+        }
+
+        try
+        {
+            var provider = DatabaseProviderFactory.Create(item.Profile.Engine);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await provider.TestConnectionAsync(item.Profile, password, cts.Token);
+            return (true, $"Connection to '{item.Name}' succeeded.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Connection to '{item.Name}' failed: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task CreateDemoDatabaseAsync()
+    {
+        string? filePath = PickDemoDbSavePathAsync is not null
+            ? await PickDemoDbSavePathAsync("db-sharper-demo.sqlite")
+            : Path.Combine(_storage.RootDirectory, "demo-ecommerce.sqlite");
+
+        if (string.IsNullOrWhiteSpace(filePath))
+            return;
+
+        try
+        {
+            DemoDatabaseCreator.CreateSampleDatabase(filePath);
+            var profile = new ConnectionProfile
+            {
+                Name = "Demo E-Commerce (SQLite)",
+                Engine = DatabaseEngine.Sqlite,
+                Environment = EnvironmentKind.Development,
+                AccessMode = AccessMode.ReadWriteSafe,
+                FilePath = filePath
+            };
+
+            var item = new ConnectionItemViewModel(profile);
+            Connections.Add(item);
+            PersistConnections();
+            await ConnectAsync(item);
+
+            if (ActiveTab is not null && string.IsNullOrWhiteSpace(ActiveTab.SqlText))
+            {
+                ActiveTab.SqlText = """
+                    -- Try schema-aware autocomplete (type "o." or "JOIN ") and Ctrl+Enter to run!
+                    SELECT
+                        o.id AS order_id,
+                        c.full_name,
+                        c.country,
+                        o.status,
+                        o.total_amount
+                    FROM orders o
+                    JOIN customers c ON c.id = o.customer_id
+                    ORDER BY o.total_amount DESC
+                    LIMIT 50;
+                    """;
+            }
+        }
+        catch (Exception ex)
+        {
+            GlobalStatus = $"Failed to create demo DB: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task ConnectAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return;
+
+        string? password = null;
+        if (item.Profile.Engine != DatabaseEngine.Sqlite)
+        {
+            if (item.Profile.PromptForPassword)
+            {
+                if (PromptPasswordAsync is null)
+                    return;
+                password = await PromptPasswordAsync(item.Name);
+                if (password is null)
+                    return;
+            }
+            else
+            {
+                password = _storage.DecryptPassword(item.Profile);
+            }
+        }
+
+        IsConnecting = true;
+        GlobalStatus = $"Connecting to {item.Name}...";
+
+        try
+        {
+            await DisconnectCoreAsync(switchToDisconnectedWorkspace: false);
+            var provider = DatabaseProviderFactory.Create(item.Profile.Engine);
+            ActiveSession = await provider.OpenSessionAsync(item.Profile, password);
+
+            item.Profile.LastConnectedAtUtc = DateTimeOffset.UtcNow;
+            PersistConnections();
+
+            foreach (var c in Connections)
+                c.IsConnected = c.Id == item.Id;
+            SelectedConnection = item;
+
+            await LoadAvailableDatabasesAsync();
+
+            if (ActiveSession.SupportsDatabaseSwitching && string.IsNullOrWhiteSpace(ActiveSession.CurrentDatabase))
+            {
+                if (_lastDatabasesByConnection.TryGetValue(item.Id, out var remembered)
+                    && AvailableDatabases.FirstOrDefault(d => d.Equals(remembered, StringComparison.OrdinalIgnoreCase)) is { } matchedDb)
+                {
+                    try
+                    {
+                        await ActiveSession.SwitchDatabaseAsync(matchedDb);
+                    }
+                    catch
+                    {
+                        // Remembered database may have been dropped or permission revoked; stay connected at server level.
+                    }
+                }
+            }
+
+            ActiveDatabase = ActiveSession.CurrentDatabase;
+            if (!string.IsNullOrWhiteSpace(ActiveDatabase))
+                _lastDatabasesByConnection[item.Id] = ActiveDatabase;
+
+            SwitchWorkspaceScope(DatabaseScopeKey.ForConnection(item.Id, ActiveDatabase), item.Profile);
+
+            NotifyConnectionMetadataChanged();
+            RebuildFilteredDatabases();
+            await RefreshSchemaAsync();
+
+            GlobalStatus = ActiveSession.SupportsDatabaseSwitching && string.IsNullOrWhiteSpace(ActiveDatabase)
+                ? $"Connected to {item.Name} — select a database to browse tables"
+                : $"Connected to {item.Name} / {ActiveDatabase} ({item.EnvironmentLabel})";
+        }
+        catch (Exception ex)
+        {
+            SwitchWorkspaceScope(DatabaseScopeKey.Disconnected, profile: null);
+            GlobalStatus = $"Connection error: {ex.Message}";
+        }
+        finally
+        {
+            IsConnecting = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task SwitchDatabaseAsync(string? database)
+    {
+        if (ActiveSession is null || ActiveProfile is null || string.IsNullOrWhiteSpace(database))
+            return;
+
+        if (!ActiveSession.SupportsDatabaseSwitching)
+            return;
+
+        var target = database.Trim();
+        IsSwitchingDatabase = true;
+        GlobalStatus = $"Switching to {target}...";
+
+        try
+        {
+            await ActiveSession.SwitchDatabaseAsync(target);
+            ActiveDatabase = ActiveSession.CurrentDatabase;
+            if (!string.IsNullOrWhiteSpace(ActiveDatabase))
+                _lastDatabasesByConnection[ActiveProfile.Id] = ActiveDatabase;
+
+            SwitchWorkspaceScope(DatabaseScopeKey.ForConnection(ActiveProfile.Id, ActiveDatabase), ActiveProfile);
+
+            NotifyConnectionMetadataChanged();
+            RebuildFilteredDatabases();
+            await RefreshSchemaAsync();
+
+            GlobalStatus = $"Connected to {ActiveProfile.Name} / {ActiveDatabase} ({ActiveProfile.Environment.ToString().ToUpperInvariant()})";
+        }
+        catch (Exception ex)
+        {
+            GlobalStatus = $"Failed to switch database: {ex.Message}";
+        }
+        finally
+        {
+            IsSwitchingDatabase = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task RefreshConnectionContextAsync()
+    {
+        if (ActiveSession is null)
+            return;
+
+        if (ActiveSession.SupportsDatabaseSwitching)
+        {
+            await LoadAvailableDatabasesAsync();
+            RebuildFilteredDatabases();
+        }
+
+        await RefreshSchemaAsync();
+    }
+
+    public async Task SetActiveAccessModeAsync(AccessMode mode)
+    {
+        if (ActiveProfile is null)
+            return;
+
+        if (ActiveProfile.AccessMode == mode)
+            return;
+
+        bool sqliteModeChanged = ActiveProfile.Engine == DatabaseEngine.Sqlite
+            && (ActiveProfile.AccessMode == AccessMode.ReadOnly) != (mode == AccessMode.ReadOnly);
+
+        ActiveProfile.AccessMode = mode;
+        var item = Connections.FirstOrDefault(c => c.Id == ActiveProfile.Id);
+        if (item is not null)
+        {
+            item.Profile.AccessMode = mode;
+            item.NotifyMetadataChanged();
+        }
+
+        PersistConnections();
+        NotifyConnectionMetadataChanged();
+
+        if (sqliteModeChanged && item is not null)
+            await ConnectAsync(item);
+
+        GlobalStatus = $"Access mode changed to {QuickAccessModeLabel}";
+    }
+
+    public async Task SyncActiveDatabaseFromSessionAsync()
+    {
+        if (ActiveSession is null || ActiveProfile is null)
+            return;
+
+        ActiveDatabase = ActiveSession.CurrentDatabase;
+        if (!string.IsNullOrWhiteSpace(ActiveDatabase))
+        {
+            _lastDatabasesByConnection[ActiveProfile.Id] = ActiveDatabase;
+            if (!AvailableDatabases.Contains(ActiveDatabase, StringComparer.OrdinalIgnoreCase))
+                await LoadAvailableDatabasesAsync();
+        }
+
+        SwitchWorkspaceScope(DatabaseScopeKey.ForConnection(ActiveProfile.Id, ActiveDatabase), ActiveProfile);
+
+        NotifyConnectionMetadataChanged();
+        RebuildFilteredDatabases();
+        await RefreshSchemaAsync();
+    }
+
+    private async Task LoadAvailableDatabasesAsync()
+    {
+        AvailableDatabases.Clear();
+        if (ActiveSession is null)
+            return;
+
+        try
+        {
+            var dbs = await ActiveSession.ListDatabasesAsync();
+            foreach (var db in dbs)
+                AvailableDatabases.Add(db);
+        }
+        catch (Exception ex)
+        {
+            GlobalStatus = $"Could not list databases: {ex.Message}";
+        }
+
+        OnPropertyChanged(nameof(HasAvailableDatabases));
+        RebuildFilteredDatabases();
+    }
+
+    [RelayCommand]
+    public async Task DisconnectAsync() =>
+        await DisconnectCoreAsync(switchToDisconnectedWorkspace: true);
+
+    private async Task DisconnectCoreAsync(bool switchToDisconnectedWorkspace)
+    {
+        CancelPendingAutoSave();
+        FlushDirtyTabs();
+        SnapshotCurrentScopeIntoSession();
+        _storage.SaveSession(_workspaceSession);
+
+        if (ActiveSession is not null)
+        {
+            await ActiveSession.DisposeAsync();
+            ActiveSession = null;
+        }
+
+        ActiveDatabase = string.Empty;
+        AvailableDatabases.Clear();
+        FilteredDatabases.Clear();
+        CurrentSchema = null;
+        SchemaTree.Clear();
+        foreach (var c in Connections)
+            c.IsConnected = false;
+
+        if (switchToDisconnectedWorkspace)
+            SwitchWorkspaceScope(DatabaseScopeKey.Disconnected, profile: null);
+
+        NotifyConnectionMetadataChanged();
+        foreach (var t in Tabs)
+        {
+            t.NotifySchemaUpdated();
+            t.NotifyAccessModeUpdated();
+        }
+        GlobalStatus = "Disconnected";
+    }
+
+    [RelayCommand]
+    public async Task RefreshSchemaAsync()
+    {
+        if (ActiveSession is null)
+            return;
+
+        try
+        {
+            CurrentSchema = await ActiveSession.LoadSchemaAsync();
+            RebuildSchemaTree();
+            foreach (var t in Tabs)
+                t.NotifySchemaUpdated();
+        }
+        catch (Exception ex)
+        {
+            GlobalStatus = $"Schema refresh failed: {ex.Message}";
+        }
+    }
+
+    public async Task OpenTableInActiveOrNewTabAsync(string? schema, string table)
+    {
+        if (ActiveSession is null)
+            return;
+
+        var targetTab = ActiveTab;
+        if (targetTab is null || (!string.IsNullOrWhiteSpace(targetTab.SqlText) && !targetTab.IsBrowsingTable))
+        {
+            targetTab = new QueryTabViewModel(this, table);
+            Tabs.Add(targetTab);
+            ActiveTab = targetTab;
+        }
+
+        await targetTab.BrowseTableAsync(schema, table);
+    }
+
+    public void InsertSelectTop100(string? schema, string table)
+    {
+        var engine = ActiveProfile?.Engine ?? DatabaseEngine.Sqlite;
+        var tableRef = SqlDialectHelper.QualifyTable(engine, schema, table);
+        var tab = new QueryTabViewModel(this, $"SELECT {table}", $"SELECT * FROM {tableRef} LIMIT 100;");
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        NotifyTabSqlChanged(tab);
+    }
+
+    public void LoadHistoryEntry(QueryHistoryEntry? entry)
+    {
+        if (entry is null)
+            return;
+
+        var tab = new QueryTabViewModel(this, "History Query", entry.Sql);
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        NotifyTabSqlChanged(tab);
+    }
+
+    public void RecordHistory(string sql, QueryResult result)
+    {
+        if (ActiveProfile is null)
+            return;
+
+        var entry = new QueryHistoryEntry
+        {
+            ConnectionId = ActiveProfile.Id,
+            ConnectionName = ActiveProfile.Name,
+            Engine = ActiveProfile.Engine,
+            Sql = sql,
+            ExecutedAtUtc = DateTimeOffset.UtcNow,
+            DurationMs = result.Elapsed.TotalMilliseconds,
+            RowCount = result.Columns.Count > 0 ? result.Rows.Count : result.RowsAffected,
+            Succeeded = result.IsSuccess,
+            ErrorMessage = result.ErrorMessage
+        };
+
+        _allHistory.Insert(0, entry);
+        if (_allHistory.Count > 1000)
+            _allHistory.RemoveRange(1000, _allHistory.Count - 1000);
+
+        RebuildFilteredHistory();
+        _storage.SaveHistory(_allHistory);
+    }
+
+    private void RebuildFilteredHistory()
+    {
+        FilteredHistory.Clear();
+        var filter = (HistoryFilter ?? string.Empty).Trim();
+        foreach (var item in _allHistory)
+        {
+            if (string.IsNullOrEmpty(filter)
+                || item.Sql.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || item.ConnectionName.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredHistory.Add(item);
+            }
+        }
+    }
+
+    private void RebuildSchemaTree()
+    {
+        SchemaTree.Clear();
+        if (CurrentSchema is null)
+            return;
+
+        var filter = (SchemaFilter ?? string.Empty).Trim();
+        bool hasFilter = !string.IsNullOrEmpty(filter);
+
+        if (HasActiveConnection && SupportsDatabaseSwitching && !HasActiveDatabase && AvailableDatabases.Count > 0)
+        {
+            foreach (var db in AvailableDatabases)
+            {
+                if (hasFilter && !db.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                SchemaTree.Add(new SchemaTreeNodeViewModel
+                {
+                    Title = db,
+                    Subtitle = "Double-click to connect",
+                    IconGlyph = "🗄",
+                    Kind = SchemaNodeKind.Database,
+                    SchemaName = db
+                });
+            }
+            return;
+        }
+
+        foreach (var schema in CurrentSchema.Schemas)
+        {
+            var schemaNode = new SchemaTreeNodeViewModel
+            {
+                Title = schema.Name,
+                Subtitle = $"{schema.Tables.Count} objects",
+                IconGlyph = "📁",
+                Kind = SchemaNodeKind.Schema,
+                SchemaName = schema.Name,
+                IsExpanded = true
+            };
+
+            foreach (var tbl in schema.Tables)
+            {
+                if (hasFilter && !tbl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                    && !tbl.Columns.Any(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var tblNode = new SchemaTreeNodeViewModel
+                {
+                    Title = tbl.Name,
+                    Subtitle = tbl.EstimatedRowCount.HasValue ? $"~{tbl.EstimatedRowCount.Value:N0} rows" : (tbl.IsView ? "view" : $"{tbl.Columns.Count} cols"),
+                    IconGlyph = tbl.IsView ? "👁" : "▦",
+                    Kind = tbl.IsView ? SchemaNodeKind.View : SchemaNodeKind.Table,
+                    SchemaName = schema.Name,
+                    TableName = tbl.Name,
+                    IsExpanded = hasFilter
+                };
+
+                var colsFolder = new SchemaTreeNodeViewModel
+                {
+                    Title = $"Columns ({tbl.Columns.Count})",
+                    IconGlyph = "▤",
+                    Kind = SchemaNodeKind.Folder,
+                    IsExpanded = hasFilter
+                };
+                foreach (var col in tbl.Columns)
+                {
+                    colsFolder.Children.Add(new SchemaTreeNodeViewModel
+                    {
+                        Title = col.Name,
+                        Subtitle = $"{col.DataType}{(col.IsPrimaryKey ? " [PK]" : "")}{(col.IsNullable ? "" : " NOT NULL")}",
+                        IconGlyph = col.IsPrimaryKey ? "🔑" : "•",
+                        Kind = SchemaNodeKind.Column,
+                        SchemaName = schema.Name,
+                        TableName = tbl.Name
+                    });
+                }
+                tblNode.Children.Add(colsFolder);
+
+                if (tbl.Indexes.Count > 0)
+                {
+                    var idxFolder = new SchemaTreeNodeViewModel
+                    {
+                        Title = $"Indexes ({tbl.Indexes.Count})",
+                        IconGlyph = "⚡",
+                        Kind = SchemaNodeKind.Folder
+                    };
+                    foreach (var idx in tbl.Indexes)
+                    {
+                        idxFolder.Children.Add(new SchemaTreeNodeViewModel
+                        {
+                            Title = idx.Name,
+                            Subtitle = $"{(idx.IsUnique ? "UNIQUE " : "")}({string.Join(", ", idx.Columns)})",
+                            IconGlyph = "•",
+                            Kind = SchemaNodeKind.Index
+                        });
+                    }
+                    tblNode.Children.Add(idxFolder);
+                }
+
+                if (tbl.ForeignKeys.Count > 0)
+                {
+                    var fkFolder = new SchemaTreeNodeViewModel
+                    {
+                        Title = $"Foreign Keys ({tbl.ForeignKeys.Count})",
+                        IconGlyph = "🔗",
+                        Kind = SchemaNodeKind.Folder
+                    };
+                    foreach (var fk in tbl.ForeignKeys)
+                    {
+                        fkFolder.Children.Add(new SchemaTreeNodeViewModel
+                        {
+                            Title = fk.Column,
+                            Subtitle = $"→ {fk.ReferencedTable}.{fk.ReferencedColumn}",
+                            IconGlyph = "↗",
+                            Kind = SchemaNodeKind.ForeignKey
+                        });
+                    }
+                    tblNode.Children.Add(fkFolder);
+                }
+
+                schemaNode.Children.Add(tblNode);
+            }
+
+            if (schemaNode.Children.Count > 0 || !hasFilter)
+                SchemaTree.Add(schemaNode);
+        }
+    }
+
+    private void RebuildFilteredDatabases()
+    {
+        FilteredDatabases.Clear();
+        var filter = (DatabaseFilter ?? string.Empty).Trim();
+        foreach (var db in AvailableDatabases)
+        {
+            if (string.IsNullOrEmpty(filter) || db.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                var isSelected = !string.IsNullOrWhiteSpace(ActiveDatabase)
+                    && db.Equals(ActiveDatabase, StringComparison.OrdinalIgnoreCase);
+                FilteredDatabases.Add(new DatabaseOptionViewModel(db, isSelected));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasAvailableDatabases));
+        OnPropertyChanged(nameof(HasFilteredDatabases));
+    }
+
+    private void RebuildFilteredQuickConnections()
+    {
+        FilteredQuickConnections.Clear();
+        var filter = (ConnectionQuickFilter ?? string.Empty).Trim();
+        foreach (var item in Connections)
+        {
+            if (string.IsNullOrEmpty(filter)
+                || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || item.Endpoint.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || item.EngineBadge.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredQuickConnections.Add(item);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasFilteredQuickConnections));
+    }
+
+    private void NotifyConnectionMetadataChanged()
+    {
+        OnPropertyChanged(nameof(HasActiveConnection));
+        OnPropertyChanged(nameof(SupportsDatabaseSwitching));
+        OnPropertyChanged(nameof(HasActiveDatabase));
+        OnPropertyChanged(nameof(IsDatabasePromptState));
+        OnPropertyChanged(nameof(QuickConnectionLabel));
+        OnPropertyChanged(nameof(QuickDatabaseLabel));
+        OnPropertyChanged(nameof(ActiveEffectiveEngine));
+        OnPropertyChanged(nameof(IsActiveMariaDb));
+        OnPropertyChanged(nameof(IsActiveMySql));
+        OnPropertyChanged(nameof(IsActivePostgres));
+        OnPropertyChanged(nameof(IsActiveSqlite));
+        OnPropertyChanged(nameof(IsModeReadOnly));
+        OnPropertyChanged(nameof(IsModeReadWrite));
+        OnPropertyChanged(nameof(IsModeFull));
+        OnPropertyChanged(nameof(QuickAccessModeLabel));
+        OnPropertyChanged(nameof(ActiveConnectionTitle));
+        OnPropertyChanged(nameof(ActiveEnvironmentBadge));
+        OnPropertyChanged(nameof(ActiveAccessModeBadge));
+        OnPropertyChanged(nameof(EnvironmentBannerBrush));
+        foreach (var t in Tabs)
+            t.NotifyAccessModeUpdated();
+    }
+
+    private void PersistConnections()
+    {
+        _storage.SaveConnections([.. Connections.Select(c => c.Profile)]);
+    }
+
+    public string? ResolveScriptFullPath(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return null;
+
+        try
+        {
+            return _scriptStore.ResolveFullPath(EffectiveScriptsDirectory, relativePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public string GetCurrentScopeDirectoryFullPath()
+    {
+        var scopeDir = _scriptStore.GetScopeRelativeDirectory(_workspaceSession, _activeWorkspaceScope, ActiveProfile);
+        return _scriptStore.ResolveFullPath(EffectiveScriptsDirectory, scopeDir);
+    }
+
+    public void NotifyTabSqlChanged(QueryTabViewModel tab)
+    {
+        if (_isLoadingState || _isSwitchingWorkspace)
+            return;
+
+        tab.IsFileDirty = true;
+        ScheduleDebouncedAutoSave();
+    }
+
+    public void FlushDirtyTabs()
+    {
+        CancelPendingAutoSave();
+
+        var scopeDir = _scriptStore.GetScopeRelativeDirectory(_workspaceSession, _activeWorkspaceScope, ActiveProfile);
+        var reserved = new HashSet<string>(
+            Tabs.Where(t => !string.IsNullOrWhiteSpace(t.RelativeFilePath))
+                .Select(t => ScriptFileStore.NormalizeRelativePath(t.RelativeFilePath!)),
+            StringComparer.OrdinalIgnoreCase);
+
+        bool metadataChanged = false;
+        foreach (var tab in Tabs)
+        {
+            if (!tab.IsFileDirty)
+                continue;
+
+            if (string.IsNullOrWhiteSpace(tab.RelativeFilePath))
+            {
+                if (string.IsNullOrWhiteSpace(tab.SqlText))
+                {
+                    tab.IsFileDirty = false;
+                    continue;
+                }
+
+                tab.RelativeFilePath = _scriptStore.AllocateUniqueRelativePath(
+                    EffectiveScriptsDirectory,
+                    scopeDir,
+                    tab.Title,
+                    reserved);
+                metadataChanged = true;
+            }
+
+            _scriptStore.WriteScript(EffectiveScriptsDirectory, tab.RelativeFilePath!, tab.SqlText);
+            tab.IsFileDirty = false;
+            tab.NotifyFilePathChanged();
+        }
+
+        if (metadataChanged)
+        {
+            SnapshotCurrentScopeIntoSession();
+            _storage.SaveSession(_workspaceSession);
+        }
+    }
+
+    public void RenameTab(QueryTabViewModel tab, string? newTitle)
+    {
+        var trimmed = (newTitle ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return;
+
+        tab.Title = trimmed;
+
+        var reserved = new HashSet<string>(
+            Tabs.Where(t => !ReferenceEquals(t, tab) && !string.IsNullOrWhiteSpace(t.RelativeFilePath))
+                .Select(t => ScriptFileStore.NormalizeRelativePath(t.RelativeFilePath!)),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(tab.RelativeFilePath))
+        {
+            if (tab.IsFileDirty)
+                _scriptStore.WriteScript(EffectiveScriptsDirectory, tab.RelativeFilePath, tab.SqlText);
+
+            tab.RelativeFilePath = _scriptStore.RenameScript(
+                EffectiveScriptsDirectory,
+                tab.RelativeFilePath,
+                trimmed,
+                reserved);
+        }
+        else
+        {
+            var scopeDir = _scriptStore.GetScopeRelativeDirectory(_workspaceSession, _activeWorkspaceScope, ActiveProfile);
+            tab.RelativeFilePath = _scriptStore.AllocateUniqueRelativePath(
+                EffectiveScriptsDirectory,
+                scopeDir,
+                trimmed,
+                reserved);
+            _scriptStore.WriteScript(EffectiveScriptsDirectory, tab.RelativeFilePath, tab.SqlText);
+        }
+
+        tab.IsFileDirty = false;
+        tab.NotifyFilePathChanged();
+        SnapshotCurrentScopeIntoSession();
+        _storage.SaveSession(_workspaceSession);
+    }
+
+    public void SyncTabFileNameWithTitle(QueryTabViewModel tab)
+    {
+        if (string.IsNullOrWhiteSpace(tab.RelativeFilePath))
+            return;
+
+        RenameTab(tab, tab.Title);
+    }
+
+    public void RevealTabInExplorer(QueryTabViewModel tab)
+    {
+        if (tab.IsFileDirty)
+            FlushDirtyTabs();
+
+        var fullPath = tab.FullFilePath;
+        if (!string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath))
+            OpenPathInExplorer?.Invoke(fullPath, true);
+        else
+            OpenCurrentScopeScriptsFolder();
+    }
+
+    [RelayCommand]
+    public void OpenCurrentScopeScriptsFolder()
+    {
+        var dir = GetCurrentScopeDirectoryFullPath();
+        Directory.CreateDirectory(dir);
+        OpenPathInExplorer?.Invoke(dir, false);
+    }
+
+    public (bool Success, string Message) ChangeScriptsDirectory(string? newDirectory)
+    {
+        CancelPendingAutoSave();
+        FlushDirtyTabs();
+        SnapshotCurrentScopeIntoSession();
+
+        var oldRoot = EffectiveScriptsDirectory;
+        var normalizedNew = string.IsNullOrWhiteSpace(newDirectory) ? null : newDirectory.Trim();
+        var targetRoot = normalizedNew ?? _storage.DefaultScriptsDirectory;
+
+        var (success, message, _) = _scriptStore.MigrateScriptsDirectory(_workspaceSession, oldRoot, targetRoot);
+        if (!success)
+            return (false, message);
+
+        ScriptsDirectory = normalizedNew;
+        PersistSettings();
+        _storage.SaveSession(_workspaceSession);
+        return (true, message);
+    }
+
+    private void ScheduleDebouncedAutoSave()
+    {
+        CancelPendingAutoSave();
+        _autoSaveCts = new CancellationTokenSource();
+        var token = _autoSaveCts.Token;
+        _ = DebouncedAutoSaveAsync(token);
+    }
+
+    private void CancelPendingAutoSave()
+    {
+        if (_autoSaveCts is null)
+            return;
+
+        _autoSaveCts.Cancel();
+        _autoSaveCts.Dispose();
+        _autoSaveCts = null;
+    }
+
+    private async Task DebouncedAutoSaveAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(AutoSaveDebounceMs, ct);
+            if (!ct.IsCancellationRequested && !_isSwitchingWorkspace && !_isLoadingState)
+                FlushDirtyTabs();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void SwitchWorkspaceScope(DatabaseScopeKey targetScope, ConnectionProfile? profile)
+    {
+        if (targetScope == _activeWorkspaceScope)
+        {
+            if (profile is not null)
+                _scriptStore.EnsureConnectionFolderName(_workspaceSession, profile);
+            return;
+        }
+
+        CancelPendingAutoSave();
+        FlushDirtyTabs();
+        SnapshotCurrentScopeIntoSession();
+        LoadWorkspaceIntoTabs(targetScope, profile);
+        _storage.SaveSession(_workspaceSession);
+    }
+
+    private void LoadWorkspaceIntoTabs(DatabaseScopeKey targetScope, ConnectionProfile? profile, int? defaultRowLimitOverride = null)
+    {
+        _isSwitchingWorkspace = true;
+        try
+        {
+            _activeWorkspaceScope = targetScope;
+            var defaultRowLimit = defaultRowLimitOverride ?? _storage.LoadSettings().DefaultRowLimit;
+            var scopeKey = targetScope.ToStorageKey();
+            var scopeDir = _scriptStore.GetScopeRelativeDirectory(_workspaceSession, targetScope, profile);
+
+            var loadedTabs = new List<QueryTabViewModel>();
+            var trackedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int savedActiveIdx = 0;
+
+            if (_workspaceSession.Workspaces.TryGetValue(scopeKey, out var workspace))
+            {
+                savedActiveIdx = workspace.ActiveTabIndex;
+                foreach (var savedTab in workspace.Tabs)
+                {
+                    if (!string.IsNullOrWhiteSpace(savedTab.RelativeFilePath))
+                    {
+                        var normalizedPath = ScriptFileStore.NormalizeRelativePath(savedTab.RelativeFilePath);
+                        if (_scriptStore.TryReadScript(EffectiveScriptsDirectory, normalizedPath, out var sql))
+                        {
+                            trackedPaths.Add(normalizedPath);
+                            loadedTabs.Add(new QueryTabViewModel(
+                                this,
+                                savedTab.Title,
+                                sql,
+                                savedTab.Id,
+                                normalizedPath)
+                            {
+                                BrowseSchema = savedTab.BrowseSchema,
+                                BrowseTable = savedTab.BrowseTable,
+                                RowLimit = savedTab.RowLimit > 0 ? savedTab.RowLimit : defaultRowLimit,
+                                ResultViewMode = savedTab.ResultViewMode
+                            });
+                        }
+                    }
+                    else
+                    {
+                        loadedTabs.Add(new QueryTabViewModel(this, savedTab.Title, string.Empty, savedTab.Id)
+                        {
+                            BrowseSchema = savedTab.BrowseSchema,
+                            BrowseTable = savedTab.BrowseTable,
+                            RowLimit = savedTab.RowLimit > 0 ? savedTab.RowLimit : defaultRowLimit,
+                            ResultViewMode = savedTab.ResultViewMode
+                        });
+                    }
+                }
+            }
+
+            foreach (var relPath in _scriptStore.DiscoverUntrackedSqlFiles(EffectiveScriptsDirectory, scopeDir, trackedPaths))
+            {
+                if (_scriptStore.TryReadScript(EffectiveScriptsDirectory, relPath, out var sql))
+                {
+                    var title = Path.GetFileNameWithoutExtension(relPath);
+                    loadedTabs.Add(new QueryTabViewModel(this, title, sql, relativeFilePath: relPath)
+                    {
+                        RowLimit = defaultRowLimit
+                    });
+                }
+            }
+
+            if (loadedTabs.Count == 0)
+            {
+                loadedTabs.Add(new QueryTabViewModel(this, "Query 1")
+                {
+                    RowLimit = defaultRowLimit
+                });
+            }
+
+            Tabs.Clear();
+            foreach (var tab in loadedTabs)
+                Tabs.Add(tab);
+
+            ActiveTab = Tabs[Math.Clamp(savedActiveIdx, 0, Tabs.Count - 1)];
+            _queryCounter = ComputeNextQueryCounter(Tabs);
+            SnapshotCurrentScopeIntoSession();
+        }
+        finally
+        {
+            _isSwitchingWorkspace = false;
+        }
+    }
+
+    private void SnapshotCurrentScopeIntoSession()
+    {
+        _workspaceSession.ActiveConnectionId = ActiveProfile?.Id;
+        _workspaceSession.LastDatabasesByConnection = new Dictionary<string, string>(_lastDatabasesByConnection, StringComparer.OrdinalIgnoreCase);
+        _workspaceSession.Tabs.Clear();
+
+        var scopeKey = _activeWorkspaceScope.ToStorageKey();
+        _workspaceSession.Workspaces[scopeKey] = new DatabaseTabWorkspace
+        {
+            ConnectionId = _activeWorkspaceScope.ConnectionId,
+            DatabaseName = _activeWorkspaceScope.DatabaseName,
+            ActiveTabIndex = ActiveTab is null ? 0 : Math.Max(0, Tabs.IndexOf(ActiveTab)),
+            Tabs = Tabs.Select(t => new SavedTabState
+            {
+                Id = t.Id,
+                Title = t.Title,
+                Sql = null,
+                RelativeFilePath = t.RelativeFilePath,
+                ConnectionId = _activeWorkspaceScope.ConnectionId,
+                DatabaseName = _activeWorkspaceScope.DatabaseName,
+                BrowseSchema = t.BrowseSchema,
+                BrowseTable = t.BrowseTable,
+                RowLimit = t.RowLimit,
+                ResultViewMode = t.ResultViewMode
+            }).ToList()
+        };
+    }
+
+    private static int ComputeNextQueryCounter(IReadOnlyList<QueryTabViewModel> tabs)
+    {
+        int maxN = 0;
+        foreach (var tab in tabs)
+        {
+            if (tab.Title.StartsWith("Query ", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(tab.Title[6..].Trim(), out int n)
+                && n > maxN)
+            {
+                maxN = n;
+            }
+        }
+        return Math.Max(maxN + 1, tabs.Count + 1);
+    }
+}

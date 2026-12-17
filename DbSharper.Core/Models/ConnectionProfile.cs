@@ -1,0 +1,63 @@
+namespace DbSharper.Core.Models;
+
+public sealed class ConnectionProfile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "New Connection";
+    public DatabaseEngine Engine { get; set; } = DatabaseEngine.Sqlite;
+    public EnvironmentKind Environment { get; set; } = EnvironmentKind.Development;
+    public string? CustomColorHex { get; set; }
+    public AccessMode AccessMode { get; set; } = AccessMode.ReadWriteSafe;
+
+    // File-based (SQLite)
+    public string FilePath { get; set; } = string.Empty;
+
+    // Server-based (PostgreSQL, MySQL, MariaDB)
+    public string Host { get; set; } = "localhost";
+    public int Port { get; set; } = 5432;
+    public string Database { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string? EncryptedPassword { get; set; }
+    public bool PromptForPassword { get; set; }
+    public bool UseSsl { get; set; }
+    public string AdditionalParameters { get; set; } = string.Empty;
+
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? LastConnectedAtUtc { get; set; }
+
+    public string GetAccentHex() => Environment switch
+    {
+        EnvironmentKind.Development => "#22C55E",
+        EnvironmentKind.Staging => "#F59E0B",
+        EnvironmentKind.Production => "#EF4444",
+        EnvironmentKind.Custom when !string.IsNullOrWhiteSpace(CustomColorHex) => CustomColorHex!,
+        _ => "#3B82F6"
+    };
+
+    public string GetDisplayEndpoint() => Engine == DatabaseEngine.Sqlite
+        ? (string.IsNullOrWhiteSpace(FilePath) ? "(no file)" : Path.GetFileName(FilePath))
+        : string.IsNullOrWhiteSpace(Database)
+            ? $"{Host}:{Port}"
+            : $"{Host}:{Port}/{Database}";
+
+    public ConnectionProfile Clone() => new()
+    {
+        Id = Id,
+        Name = Name,
+        Engine = Engine,
+        Environment = Environment,
+        CustomColorHex = CustomColorHex,
+        AccessMode = AccessMode,
+        FilePath = FilePath,
+        Host = Host,
+        Port = Port,
+        Database = Database,
+        Username = Username,
+        EncryptedPassword = EncryptedPassword,
+        PromptForPassword = PromptForPassword,
+        UseSsl = UseSsl,
+        AdditionalParameters = AdditionalParameters,
+        CreatedAtUtc = CreatedAtUtc,
+        LastConnectedAtUtc = LastConnectedAtUtc
+    };
+}

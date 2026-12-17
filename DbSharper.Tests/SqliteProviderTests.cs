@@ -1,0 +1,172 @@
+using DbSharper.Core.Models;
+using DbSharper.Core.Providers;
+using Xunit;
+
+namespace DbSharper.Tests;
+
+public sealed class SqliteProviderTests : IDisposable
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"dbsharper_test_{Guid.NewGuid():N}.sqlite");
+
+    public void Dispose()
+    {
+        if (File.Exists(_dbPath))
+            File.Delete(_dbPath);
+    }
+
+    [Fact]
+    public async Task DemoDatabase_SchemaIntrospection_LoadsTablesViewsColumnsIndexesAndFks()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile
+        {
+            Name = "Demo",
+            Engine = DatabaseEngine.Sqlite,
+            FilePath = _dbPath
+        };
+
+        var provider = DatabaseProviderFactory.Create(DatabaseEngine.Sqlite);
+        await provider.TestConnectionAsync(profile, null);
+
+        await using var session = await provider.OpenSessionAsync(profile, null);
+        Assert.Equal(DatabaseEngine.Sqlite, session.EffectiveEngine);
+        Assert.False(session.SupportsDatabaseSwitching);
+        Assert.Equal(Path.GetFileName(_dbPath), session.CurrentDatabase);
+        var dbs = await session.ListDatabasesAsync();
+        Assert.Equal([Path.GetFileName(_dbPath)], dbs);
+
+        var schema = await session.LoadSchemaAsync();
+
+        var main = Assert.Single(schema.Schemas);
+        Assert.Equal("main", main.Name);
+
+        var orders = main.Tables.Single(t => t.Name == "orders");
+        Assert.False(orders.IsView);
+        Assert.Contains(orders.Columns, c => c.Name == "id" && c.IsPrimaryKey);
+        Assert.Contains(orders.ForeignKeys, fk => fk.Column == "customer_id" && fk.ReferencedTable == "customers");
+        Assert.Contains(orders.Indexes, idx => idx.Name == "idx_orders_customer");
+
+        var view = main.Tables.Single(t => t.Name == "v_order_summary");
+        Assert.True(view.IsView);
+    }
+
+    [Fact]
+    public async Task BrowseTable_PaginationSortingAndFiltering_WorksCorrectly()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        var page1 = await session.BrowseTableAsync("main", "orders", limit: 10, offset: 0, sortColumn: "total_amount", sortDescending: true, whereFilter: "status = 'paid'");
+        Assert.True(page1.IsSuccess);
+        Assert.True(page1.IsEditable);
+        Assert.True(page1.Rows.Count <= 10);
+        Assert.True(page1.TotalRowCount > 0);
+
+        if (page1.Rows.Count >= 2)
+        {
+            int amtIdx = page1.Columns.FindIndex(c => c.Name == "total_amount");
+            Assert.True(Convert.ToDouble(page1.Rows[0][amtIdx]) >= Convert.ToDouble(page1.Rows[1][amtIdx]));
+        }
+    }
+
+    [Fact]
+    public async Task ExplainQueryPlan_ReturnsStructuredNodes()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        var plan = await session.ExplainAsync("SELECT * FROM orders WHERE customer_id = 5");
+        Assert.True(plan.IsSuccess);
+        Assert.NotEmpty(plan.Roots);
+        Assert.Contains("idx_orders_customer", plan.RawPlanText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExecuteNonQueryBatch_RollsBackOnFailure()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => session.ExecuteNonQueryBatchAsync([
+            "INSERT INTO categories (name, description) VALUES ('TempCat', 'Temp');",
+            "INSERT INTO nonexistent_table (x) VALUES (1);"
+        ]));
+
+        var check = await session.ExecuteQueryAsync("SELECT COUNT(*) FROM categories WHERE name = 'TempCat'");
+        Assert.Equal(0L, Convert.ToInt64(check.Rows[0][0]));
+    }
+
+    [Fact]
+    public async Task ExecuteQuery_SingleTableSelect_ResolvesEditabilityAndReadOnlyRules()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        // 1. Simple wildcard SELECT is editable
+        var full = await session.ExecuteQueryAsync("SELECT * FROM categories ORDER BY id");
+        Assert.True(full.IsSuccess);
+        Assert.True(full.IsEditable);
+        Assert.Equal("categories", full.SourceTable);
+        Assert.Equal([0], full.PrimaryKeyColumnIndices);
+        Assert.Null(full.ReadOnlyReason);
+
+        // 2. Aliased column + computed expression
+        var aliased = await session.ExecuteQueryAsync(
+            "SELECT id, name AS cat_name, length(name) AS name_len FROM categories ORDER BY id");
+        Assert.True(aliased.IsEditable);
+        Assert.Equal("name", aliased.Columns[1].BaseColumnName);
+        Assert.False(aliased.Columns[1].IsReadOnly);
+        Assert.Null(aliased.Columns[2].BaseColumnName);
+        Assert.True(aliased.Columns[2].IsReadOnly);
+
+        // 3. Missing PK column -> read-only with reason
+        var noPkSelected = await session.ExecuteQueryAsync("SELECT name, description FROM categories");
+        Assert.True(noPkSelected.IsSuccess);
+        Assert.False(noPkSelected.IsEditable);
+        Assert.Contains("id", noPkSelected.ReadOnlyReason, StringComparison.OrdinalIgnoreCase);
+
+        // 4. View -> read-only
+        var viewRes = await session.ExecuteQueryAsync("SELECT * FROM v_order_summary LIMIT 10");
+        Assert.True(viewRes.IsSuccess);
+        Assert.False(viewRes.IsEditable);
+        Assert.Contains("view", viewRes.ReadOnlyReason, StringComparison.OrdinalIgnoreCase);
+
+        // 5. JOIN -> read-only
+        var joinRes = await session.ExecuteQueryAsync(
+            "SELECT o.id, c.full_name FROM orders o JOIN customers c ON c.id = o.customer_id LIMIT 10");
+        Assert.True(joinRes.IsSuccess);
+        Assert.False(joinRes.IsEditable);
+        Assert.Contains("JOIN", joinRes.ReadOnlyReason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExecuteQuery_CompositePkAndNoPkTables_EnforcesCompletePkRule()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        await session.ExecuteNonQueryBatchAsync([
+            "CREATE TABLE comp_pk (a INTEGER NOT NULL, b TEXT NOT NULL, val TEXT, PRIMARY KEY (a, b));",
+            "INSERT INTO comp_pk (a, b, val) VALUES (1, 'x', 'hello');",
+            "CREATE TABLE no_pk (code TEXT, label TEXT);",
+            "INSERT INTO no_pk (code, label) VALUES ('k1', 'v1');"
+        ]);
+
+        var partialPk = await session.ExecuteQueryAsync("SELECT a, val FROM comp_pk");
+        Assert.False(partialPk.IsEditable);
+        Assert.Contains("b", partialPk.ReadOnlyReason, StringComparison.OrdinalIgnoreCase);
+
+        var fullCompPk = await session.ExecuteQueryAsync("SELECT a, b, val FROM comp_pk");
+        Assert.True(fullCompPk.IsEditable);
+        Assert.Equal([0, 1], fullCompPk.PrimaryKeyColumnIndices);
+
+        var noPk = await session.ExecuteQueryAsync("SELECT * FROM no_pk");
+        Assert.False(noPk.IsEditable);
+        Assert.Contains("no primary key", noPk.ReadOnlyReason, StringComparison.OrdinalIgnoreCase);
+    }
+}

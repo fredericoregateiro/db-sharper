@@ -1,0 +1,1234 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DbSharper.ViewModels"
+             x:Class="DbSharper.Views.SettingsView"
+             x:Name="SettingsRoot"
+             x:DataType="vm:SettingsViewModel"
+             Background="{DynamicResource AppBgBrush}">
+    <UserControl.Styles>
+        <Style Selector="WrapPanel">
+            <Setter Property="Orientation" Value="Horizontal"/>
+        </Style>
+        <Style Selector="Slider">
+            <Setter Property="Grid.Column" Value="1"/>
+            <Setter Property="TickFrequency" Value="0.5"/>
+            <Setter Property="IsSnapToTickEnabled" Value="True"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="Grid.Column" Value="2"/>
+            <Setter Property="Width" Value="112"/>
+            <Setter Property="Increment" Value="0.5"/>
+            <Setter Property="FormatString" Value="0.#"/>
+            <Setter Property="MinWidth" Value="150"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Settings Header Bar -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource SurfaceBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,14">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Spacing="2">
+                    <TextBlock Text="Settings"
+                               FontSize="19"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Customize theme, SQL &amp; JSON editor typography, CSV export, and saved database connections"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <Button Grid.Column="1"
+                        Classes="toolbar-btn"
+                        Content="← Back to Workspace"
+                        VerticalAlignment="Center"
+                        Command="{Binding CloseSettingsCommand}"
+                        ToolTip.Tip="Return to workspace (Esc or Ctrl+,)" />
+            </Grid>
+        </Border>
+
+        <!-- Body: Category Rail + Content -->
+        <Grid Grid.Row="1" ColumnDefinitions="230,*">
+            <!-- Left Category Navigation Rail -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource SidebarBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,0,1,0"
+                    Padding="12,16">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="CATEGORIES"
+                               FontSize="11"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="10,0,0,6" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsAppearanceSelected}"
+                            Content="Appearance &amp; Theme"
+                            Command="{Binding SelectAppearanceCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsEditorSelected}"
+                            Content="SQL Editor"
+                            Command="{Binding SelectEditorCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsJsonEditorSelected}"
+                            Content="JSON Editor"
+                            Command="{Binding SelectJsonEditorCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsResultsGridSelected}"
+                            Content="Results Grid"
+                            Command="{Binding SelectResultsGridCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsCsvExportSelected}"
+                            Content="CSV Export"
+                            Command="{Binding SelectCsvExportCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsScriptsSelected}"
+                            Content="Scripts"
+                            Command="{Binding SelectScriptsCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsBackupToolsSelected}"
+                            Content="Backup &amp; CLI Tools"
+                            Command="{Binding SelectBackupToolsCommand}" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsConnectionsSelected}"
+                            Content="{Binding ConnectionsNavLabel}"
+                            Command="{Binding SelectConnectionsCommand}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Right Content Pane -->
+            <ScrollViewer Grid.Column="1"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <StackPanel MaxWidth="900"
+                            HorizontalAlignment="Stretch"
+                            Margin="28,24"
+                            Spacing="20">
+
+                    <!-- 1. APPEARANCE & THEME -->
+                    <StackPanel IsVisible="{Binding IsAppearanceSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="Appearance &amp; Theme"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Select a color palette for the workspace, SQL syntax highlighting, and results grid."
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Reset to Dark"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding ResetAppearanceDefaultsCommand}" />
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding Themes}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ThemeOptionViewModel">
+                                    <Button Classes="theme-card"
+                                            Classes.selected="{Binding IsSelected}"
+                                            Margin="0,0,14,14"
+                                            Width="252"
+                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).SelectThemeCommand}"
+                                            CommandParameter="{Binding}">
+                                        <Border Background="{Binding SurfaceBgBrush}"
+                                                CornerRadius="7"
+                                                Padding="12">
+                                            <StackPanel Spacing="10">
+                                                <!-- Mini Palette Preview -->
+                                                <Border Background="{Binding AppBgBrush}"
+                                                        BorderBrush="{Binding BorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="5"
+                                                        Padding="10,8">
+                                                    <StackPanel Spacing="6">
+                                                        <Grid ColumnDefinitions="*,Auto">
+                                                            <Border Grid.Column="0"
+                                                                    Height="6"
+                                                                    Width="76"
+                                                                    HorizontalAlignment="Left"
+                                                                    CornerRadius="3"
+                                                                    Background="{Binding AccentBrush}" />
+                                                            <Border Grid.Column="1"
+                                                                    Width="12"
+                                                                    Height="12"
+                                                                    CornerRadius="6"
+                                                                    Background="{Binding AccentBrush}" />
+                                                        </Grid>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Border Width="34" Height="5" CornerRadius="2" Background="{Binding KeywordBrush}" />
+                                                            <Border Width="48" Height="5" CornerRadius="2" Background="{Binding TextPrimaryBrush}" Opacity="0.7" />
+                                                            <Border Width="28" Height="5" CornerRadius="2" Background="{Binding FunctionBrush}" />
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Border Width="22" Height="5" CornerRadius="2" Background="{Binding KeywordBrush}" />
+                                                            <Border Width="54" Height="5" CornerRadius="2" Background="{Binding StringBrush}" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Theme Title + Active Badge -->
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontSize="13.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{Binding TextPrimaryBrush}" />
+                                                        <TextBlock Text="{Binding VariantBadge}"
+                                                                   FontSize="11"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{Binding TextPrimaryBrush}"
+                                                                   Opacity="0.65" />
+                                                    </StackPanel>
+
+                                                    <Border Grid.Column="1"
+                                                            IsVisible="{Binding IsSelected}"
+                                                            Background="{Binding AccentBrush}"
+                                                            CornerRadius="10"
+                                                            Padding="8,2">
+                                                        <TextBlock Text="Active"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="White" />
+                                                    </Border>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <!-- 2. SQL EDITOR TYPOGRAPHY -->
+                    <StackPanel IsVisible="{Binding IsEditorSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="SQL Editor Font"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Choose the font family and size used in the SQL query editor. Changes apply immediately."
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Reset to Defaults"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding ResetEditorDefaultsCommand}" />
+                        </Grid>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="16">
+                                <Grid ColumnDefinitions="200,*" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Font Family"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Installed system fonts"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Spacing="8">
+                                        <ComboBox ItemsSource="{Binding AvailableFontFamilies}"
+                                                  SelectedItem="{Binding EditorFontFamilyName, Mode=TwoWay}"
+                                                  HorizontalAlignment="Stretch"
+                                                  MaxDropDownHeight="300" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="Quick pick:"
+                                                       FontSize="11.5"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <ItemsControl ItemsSource="{Binding RecommendedFonts}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Classes="chip-btn"
+                                                                Margin="0,0,6,4"
+                                                                Content="{Binding}"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).SelectEditorPresetFontCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                                <Grid ColumnDefinitions="200,*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Font Size"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="8 pt – 36 pt"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <Slider
+                                        Minimum="{Binding MinFontSize}"
+                                        Maximum="{Binding MaxFontSize}"
+                                        Value="{Binding EditorFontSize, Mode=TwoWay}" />
+
+                                    <NumericUpDown
+                                        Minimum="{Binding MinFontSizeDecimal}"
+                                        Maximum="{Binding MaxFontSizeDecimal}"
+                                        Value="{Binding EditorFontSizeDecimal, Mode=TwoWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live SQL Editor Preview -->
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="LIVE EDITOR PREVIEW"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Border Background="{DynamicResource EditorBgBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="14,12">
+                                <TextBlock Text="{Binding SamplePreviewSql}"
+                                           FontFamily="{Binding EditorPreviewFontFamily}"
+                                           FontSize="{Binding EditorFontSize}"
+                                           Foreground="{DynamicResource EditorFgBrush}"
+                                           TextWrapping="NoWrap" />
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 2b. JSON EDITOR TYPOGRAPHY -->
+                    <StackPanel IsVisible="{Binding IsJsonEditorSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="JSON Editor Font"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Choose the font family and size used in the JSON results viewer. Changes apply immediately."
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Reset to Defaults"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding ResetJsonEditorDefaultsCommand}" />
+                        </Grid>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="16">
+                                <Grid ColumnDefinitions="200,*" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Font Family"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Installed system fonts"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Spacing="8">
+                                        <ComboBox ItemsSource="{Binding AvailableFontFamilies}"
+                                                  SelectedItem="{Binding JsonEditorFontFamilyName, Mode=TwoWay}"
+                                                  HorizontalAlignment="Stretch"
+                                                  MaxDropDownHeight="300" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="Quick pick:"
+                                                       FontSize="11.5"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <ItemsControl ItemsSource="{Binding RecommendedFonts}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Classes="chip-btn"
+                                                                Margin="0,0,6,4"
+                                                                Content="{Binding}"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).SelectJsonEditorPresetFontCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                                <Grid ColumnDefinitions="200,*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Font Size"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="8 pt – 36 pt"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <Slider
+                                        Minimum="{Binding MinFontSize}"
+                                        Maximum="{Binding MaxFontSize}"
+                                        Value="{Binding JsonEditorFontSize, Mode=TwoWay}" />
+
+                                    <NumericUpDown
+                                        Minimum="{Binding MinFontSizeDecimal}"
+                                        Maximum="{Binding MaxFontSizeDecimal}"
+                                        Value="{Binding JsonEditorFontSizeDecimal, Mode=TwoWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live JSON Editor Preview -->
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="LIVE JSON PREVIEW"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Border Background="{DynamicResource EditorBgBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="14,12">
+                                <TextBlock Text="{Binding SamplePreviewJson}"
+                                           FontFamily="{Binding JsonEditorPreviewFontFamily}"
+                                           FontSize="{Binding JsonEditorFontSize}"
+                                           Foreground="{DynamicResource EditorFgBrush}"
+                                           TextWrapping="NoWrap" />
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 3. RESULTS GRID TYPOGRAPHY -->
+                    <StackPanel IsVisible="{Binding IsResultsGridSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="Results Grid Font"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Configure font family and size for query result headers, cells, row numbers, and inline cell editing."
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Reset to Defaults"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding ResetResultGridDefaultsCommand}" />
+                        </Grid>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="16">
+                                <Grid ColumnDefinitions="200,*" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Font Family"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Installed system fonts"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Spacing="8">
+                                        <ComboBox ItemsSource="{Binding AvailableFontFamilies}"
+                                                  SelectedItem="{Binding ResultGridFontFamilyName, Mode=TwoWay}"
+                                                  HorizontalAlignment="Stretch"
+                                                  MaxDropDownHeight="300" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="Quick pick:"
+                                                       FontSize="11.5"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <ItemsControl ItemsSource="{Binding RecommendedFonts}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Classes="chip-btn"
+                                                                Margin="0,0,6,4"
+                                                                Content="{Binding}"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).SelectResultGridPresetFontCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                                <Grid ColumnDefinitions="200,*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Font Size"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Row height scales automatically"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <Slider
+                                        Minimum="{Binding MinFontSize}"
+                                        Maximum="{Binding MaxFontSize}"
+                                        Value="{Binding ResultGridFontSize, Mode=TwoWay}" />
+
+                                    <NumericUpDown
+                                        Minimum="{Binding MinFontSizeDecimal}"
+                                        Maximum="{Binding MaxFontSizeDecimal}"
+                                        Value="{Binding ResultGridFontSizeDecimal, Mode=TwoWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live Results Grid Preview -->
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="LIVE GRID PREVIEW"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Border Background="{DynamicResource SurfaceBgBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    ClipToBounds="True">
+                                <StackPanel>
+                                    <!-- Preview Header -->
+                                    <Border Background="{DynamicResource GridHeaderBgBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="0,0,0,1"
+                                            MinHeight="30"
+                                            Padding="0,4">
+                                        <Grid ColumnDefinitions="56,90,200,120,*">
+                                            <TextBlock Grid.Column="0" Text="#" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridPreviewHeaderFontSize}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock Grid.Column="1" Text="🔑 id" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridPreviewHeaderFontSize}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock Grid.Column="2" Text="customer_name" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridPreviewHeaderFontSize}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock Grid.Column="3" Text="status" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridPreviewHeaderFontSize}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock Grid.Column="4" Text="notes" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridPreviewHeaderFontSize}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Row 1 -->
+                                    <Border Height="{Binding ResultGridPreviewRowHeight}"
+                                            Background="{DynamicResource SurfaceBgBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="0,0,0,1">
+                                        <Grid ColumnDefinitions="56,90,200,120,*">
+                                            <Border Grid.Column="0" Background="{DynamicResource GridHeaderBgBrush}">
+                                                <TextBlock Text="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                           FontSize="{Binding ResultGridFontSize}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="1" Text="1042" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="2" Text="Ada Lovelace" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="3" Text="paid" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="4" Text="Priority shipment" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Row 2 (Alt row + NULL) -->
+                                    <Border Height="{Binding ResultGridPreviewRowHeight}"
+                                            Background="{DynamicResource GridAltRowBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="0,0,0,1">
+                                        <Grid ColumnDefinitions="56,90,200,120,*">
+                                            <Border Grid.Column="0" Background="{DynamicResource GridHeaderBgBrush}">
+                                                <TextBlock Text="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                           FontSize="{Binding ResultGridFontSize}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="1" Text="1043" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="2" Text="Grace Hopper" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="3" Text="pending" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="4" Text="NULL" FontStyle="Italic" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}"
+                                                       Foreground="{DynamicResource GridNullFgBrush}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Row 3 -->
+                                    <Border Height="{Binding ResultGridPreviewRowHeight}"
+                                            Background="{DynamicResource GridSelectedBgBrush}">
+                                        <Grid ColumnDefinitions="56,90,200,120,*">
+                                            <Border Grid.Column="0" Background="{DynamicResource GridHeaderBgBrush}">
+                                                <TextBlock Text="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                           FontSize="{Binding ResultGridFontSize}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="1" Text="1044" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="2" Text="Alan Turing" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="3" Text="shipped" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                            <TextBlock Grid.Column="4" Text="Selected row sample" VerticalAlignment="Center" Padding="8,0"
+                                                       FontFamily="{Binding ResultGridPreviewFontFamily}"
+                                                       FontSize="{Binding ResultGridFontSize}" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 3b. CSV EXPORT -->
+                    <StackPanel IsVisible="{Binding IsCsvExportSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="CSV Export"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Configure field delimiter, file encoding (collation), and text quoting for CSV exports and Copy Row as CSV."
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Reset to Defaults"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding ResetCsvExportDefaultsCommand}" />
+                        </Grid>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="16">
+                                <!-- Field Separator -->
+                                <Grid ColumnDefinitions="220,*" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Field Separator"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Delimiter between columns"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Spacing="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <ComboBox ItemsSource="{Binding CsvSeparatorOptions}"
+                                                      SelectedItem="{Binding SelectedCsvSeparatorOption, Mode=TwoWay}"
+                                                      MinWidth="220">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:CsvSeparatorOption">
+                                                        <TextBlock Text="{Binding Label}" />
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+
+                                            <TextBox Classes="compact"
+                                                     Width="90"
+                                                     MaxLength="1"
+                                                     PlaceholderText="Char"
+                                                     IsVisible="{Binding IsCustomCsvSeparator}"
+                                                     Text="{Binding CustomCsvSeparatorText, Mode=TwoWay}" />
+                                        </StackPanel>
+
+                                        <TextBlock Text="{Binding CsvSeparatorValidationMessage}"
+                                                   IsVisible="{Binding HasCsvSeparatorValidationMessage}"
+                                                   FontSize="11.5"
+                                                   Foreground="#F87171" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                                <!-- Character Encoding / Collation -->
+                                <Grid ColumnDefinitions="220,*" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Character Encoding (Collation)"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Applied when saving .csv files"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <ComboBox Grid.Column="1"
+                                              ItemsSource="{Binding CsvEncodingOptions}"
+                                              SelectedItem="{Binding SelectedCsvEncodingOption, Mode=TwoWay}"
+                                              HorizontalAlignment="Stretch">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:CsvEncodingOption">
+                                                <TextBlock Text="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                                <!-- Text Column Quoting -->
+                                <Grid ColumnDefinitions="220,*" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Text Column Quoting"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="RFC 4180 escaping always active"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <CheckBox Content="Enclose text columns in double quotes (&quot;&quot;)"
+                                                  IsChecked="{Binding CsvQuoteTextColumns, Mode=TwoWay}" />
+                                        <TextBlock Text="Quotes non-null values in text columns (e.g. VARCHAR, TEXT). NULL remains empty without quotes, and headers are quoted only when needed."
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live CSV Preview -->
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0"
+                                           Text="LIVE CSV PREVIEW"
+                                           FontSize="11"
+                                           FontWeight="Bold"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding LiveCsvPreviewSummary}"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </Grid>
+                            <Border Background="{DynamicResource EditorBgBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="14,12">
+                                <TextBlock Text="{Binding LiveCsvPreview}"
+                                           FontFamily="Cascadia Code, Consolas, monospace"
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource EditorFgBrush}"
+                                           TextWrapping="NoWrap" />
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 4. SCRIPTS STORAGE -->
+                    <StackPanel IsVisible="{Binding IsScriptsSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="Scripts Storage"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Choose where open query scripts are stored as individual .sql files organized by connection and database."
+                                           FontSize="12.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="Reset to Default"
+                                    VerticalAlignment="Center"
+                                    IsEnabled="{Binding IsCustomScriptsDirectory}"
+                                    Command="{Binding ResetScriptsDirectoryCommand}" />
+                        </Grid>
+
+                        <Border IsVisible="{Binding HasScriptsDirectoryStatus}"
+                                Background="{DynamicResource SurfaceBgBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,9">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding ScriptsDirectoryStatusMessage}"
+                                           TextWrapping="Wrap"
+                                           FontSize="12.5"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Button Grid.Column="1"
+                                        Classes="toolbar-btn"
+                                        Padding="8,2"
+                                        Content="Dismiss"
+                                        Command="{Binding ClearScriptsDirectoryStatusCommand}" />
+                            </Grid>
+                        </Border>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Scripts Folder"
+                                                   FontSize="13.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Each open tab is saved automatically as a standalone .sql file so you can inspect or edit scripts outside the app."
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1"
+                                            Background="{DynamicResource PanelHeaderBgBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,3"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding ScriptsDirectoryBadge}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Border>
+                                </Grid>
+
+                                <TextBox Classes="compact"
+                                         Text="{Binding EffectiveScriptsDirectory}"
+                                         IsReadOnly="True"
+                                         FontFamily="Cascadia Code, Consolas, monospace"
+                                         FontSize="12" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="primary-btn"
+                                            Content="Change Folder..."
+                                            Command="{Binding ChooseScriptsDirectoryCommand}" />
+                                    <Button Classes="toolbar-btn"
+                                            Content="Open Folder"
+                                            Command="{Binding OpenScriptsDirectoryCommand}" />
+                                </StackPanel>
+
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="FOLDER STRUCTURE"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock Text="&lt;scripts folder&gt;\&lt;connection&gt;\&lt;database&gt;\&lt;script&gt;.sql"
+                                               FontFamily="Cascadia Code, Consolas, monospace"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Switching databases or connections automatically saves current tabs and loads the scripts associated with the selected database. Closing a tab deletes its .sql file from disk."
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 5. BACKUP & CLI TOOLS -->
+                    <StackPanel IsVisible="{Binding IsBackupToolsSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="Backup &amp; CLI Tools"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Configure default backup location and optional native CLI tools (pg_dump, pg_restore, psql, mysqldump, mysql). Built-in C# engines are always available as a zero-dependency fallback."
+                                           FontSize="12.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="toolbar-btn"
+                                    Content="↻ Re-detect Tools"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding RedetectCliToolsCommand}" />
+                        </Grid>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Default Backup Folder"
+                                                   FontSize="13.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Suggested directory when saving new database backups."
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1"
+                                            Background="{DynamicResource PanelHeaderBgBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,3"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding BackupDirectoryBadge}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Border>
+                                </Grid>
+
+                                <TextBox Classes="compact"
+                                         Text="{Binding EffectiveBackupDirectory}"
+                                         IsReadOnly="True"
+                                         FontFamily="Cascadia Code, Consolas, monospace"
+                                         FontSize="12" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="primary-btn"
+                                            Content="Change Folder..."
+                                            Command="{Binding ChooseBackupDirectoryCommand}" />
+                                    <Button Classes="toolbar-btn"
+                                            Content="Open Folder"
+                                            Command="{Binding OpenBackupDirectoryCommand}" />
+                                    <Button Classes="toolbar-btn"
+                                            Content="Reset to Default"
+                                            IsEnabled="{Binding IsCustomBackupDirectory}"
+                                            Command="{Binding ResetBackupDirectoryCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <ItemsControl ItemsSource="{Binding CliToolsList}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:CliToolEntryViewModel">
+                                    <Border Classes="settings-card" Margin="0,0,0,10">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding DisplayName}"
+                                                           FontSize="13.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <Border Grid.Column="1"
+                                                        Background="{DynamicResource PanelHeaderBgBrush}"
+                                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="8,2">
+                                                    <TextBlock Text="{Binding StatusBadge}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </Border>
+                                            </Grid>
+
+                                            <TextBlock Text="{Binding ResolvedPathText}"
+                                                       FontFamily="Cascadia Code, Consolas, monospace"
+                                                       FontSize="11.5"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                            <TextBlock Text="{Binding VersionText}"
+                                                       IsVisible="{Binding HasVersionText}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource AccentBrush}" />
+
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                                <TextBox Grid.Column="0"
+                                                         Classes="compact"
+                                                         Text="{Binding CustomPath}"
+                                                         PlaceholderText="Optional custom executable path (leave blank for auto-detect)..." />
+                                                <Button Grid.Column="1"
+                                                        Classes="toolbar-btn"
+                                                        Content="Browse..."
+                                                        Command="{Binding BrowseCommand}" />
+                                                <Button Grid.Column="2"
+                                                        Classes="toolbar-btn"
+                                                        Content="Reset"
+                                                        IsEnabled="{Binding HasCustomPath}"
+                                                        Command="{Binding ResetToAutoCommand}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <!-- 6. MANAGE CONNECTIONS -->
+                    <StackPanel IsVisible="{Binding IsConnectionsSelected}" Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="Manage Connections"
+                                           FontSize="17"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Create, edit, duplicate, test, connect, or remove saved database connection profiles."
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="primary-btn"
+                                    Content="+ New Connection"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding NewConnectionCommand}" />
+                        </Grid>
+
+                        <TextBox Classes="compact"
+                                 Text="{Binding ConnectionFilter}"
+                                 PlaceholderText="Filter connections by name, engine, host, path, or environment..." />
+
+                        <!-- Connection Test / Action Feedback Banner -->
+                        <Border IsVisible="{Binding HasConnectionStatus}"
+                                Background="{DynamicResource SurfaceBgBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,9">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding ConnectionStatusMessage}"
+                                           TextWrapping="Wrap"
+                                           FontSize="12.5"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Button Grid.Column="1"
+                                        Classes="toolbar-btn"
+                                        Padding="8,2"
+                                        Content="Dismiss"
+                                        Command="{Binding ClearConnectionStatusCommand}" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Empty States -->
+                        <Border Classes="settings-card" IsVisible="{Binding !HasAnyConnections}">
+                            <StackPanel Spacing="8" HorizontalAlignment="Center" Margin="0,12">
+                                <TextBlock Text="No saved connections yet"
+                                           FontSize="14.5"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="Add a SQLite, PostgreSQL, or MySQL connection profile to get started."
+                                           FontSize="12.5"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <Button Classes="primary-btn"
+                                        Content="+ Add Connection"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,6,0,0"
+                                        Command="{Binding NewConnectionCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="settings-card" IsVisible="{Binding ShowNoFilterMatches}">
+                            <TextBlock Text="No connections match your filter."
+                                       FontSize="13"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Border>
+
+                        <!-- Connections List -->
+                        <ItemsControl ItemsSource="{Binding FilteredConnections}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ConnectionItemViewModel">
+                                    <Border Classes="settings-card" Margin="0,0,0,10">
+                                        <Grid ColumnDefinitions="4,*,Auto" ColumnSpacing="14">
+                                            <!-- Environment Accent Bar -->
+                                            <Border Grid.Column="0"
+                                                    CornerRadius="2"
+                                                    Background="{Binding AccentBrush}" />
+
+                                            <!-- Connection Metadata -->
+                                            <StackPanel Grid.Column="1" Spacing="5">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding Name}"
+                                                               FontSize="14.5"
+                                                               FontWeight="SemiBold"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                                                    <Border IsVisible="{Binding IsConnected}"
+                                                            Background="#16A34A"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="CONNECTED"
+                                                                   FontSize="10"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="White" />
+                                                    </Border>
+
+                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding EngineBadge}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+
+                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding EnvironmentLabel}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+
+                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding AccessModeLabel}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <TextBlock Text="{Binding FullEndpointDetail}"
+                                                           FontFamily="Cascadia Code, Consolas, monospace"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                                    <TextBlock Text="{Binding UsernameSummary}"
+                                                               FontSize="11.5"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding SecuritySummary}"
+                                                               IsVisible="{Binding HasSecuritySummary}"
+                                                               FontSize="11.5"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding LastConnectedText}"
+                                                               FontSize="11.5"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <!-- Action Buttons -->
+                                            <StackPanel Grid.Column="2"
+                                                        Orientation="Horizontal"
+                                                        Spacing="6"
+                                                        VerticalAlignment="Center">
+                                                <Button Classes="toolbar-btn"
+                                                        Content="{Binding ConnectButtonText}"
+                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConnectOrDisconnectCommand}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Classes="toolbar-btn"
+                                                        Content="{Binding TestButtonText}"
+                                                        IsEnabled="{Binding !IsTesting}"
+                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).TestConnectionCommand}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Classes="toolbar-btn"
+                                                        Content="Edit"
+                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).EditConnectionCommand}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Classes="toolbar-btn"
+                                                        Content="Duplicate"
+                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).DuplicateConnectionCommand}"
+                                                        CommandParameter="{Binding}" />
+
+                                                <Button Classes="toolbar-btn"
+                                                        Content="Delete"
+                                                        IsVisible="{Binding !IsPendingDelete}"
+                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).RequestDeleteConnectionCommand}"
+                                                        CommandParameter="{Binding}" />
+
+                                                <StackPanel Orientation="Horizontal"
+                                                            Spacing="6"
+                                                            IsVisible="{Binding IsPendingDelete}">
+                                                    <Button Classes="danger-btn"
+                                                            Content="Confirm Delete"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConfirmDeleteConnectionCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="Cancel"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).CancelDeleteConnectionCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

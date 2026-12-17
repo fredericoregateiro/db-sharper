@@ -1,0 +1,137 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DbSharper.ViewModels"
+        x:Class="DbSharper.Views.ConnectionDialog"
+        x:DataType="vm:ConnectionDialogViewModel"
+        Title="Database Connection"
+        Icon="/Assets/app-icon.ico"
+        Width="520"
+        Height="560"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+
+    <Grid RowDefinitions="*,Auto" Margin="18">
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
+                <TextBlock Text="Connection Profile"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                    <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                        <TextBlock Text="Name" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBox Classes="compact" Text="{Binding Name}" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                        <TextBlock Text="Engine" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <ComboBox ItemsSource="{Binding AvailableEngines}"
+                                  SelectedItem="{Binding Engine}"
+                                  HorizontalAlignment="Stretch" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                        <TextBlock Text="Environment" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <ComboBox ItemsSource="{Binding AvailableEnvironments}"
+                                  SelectedItem="{Binding Environment}"
+                                  HorizontalAlignment="Stretch" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                        <TextBlock Text="Access Mode" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <ComboBox ItemsSource="{Binding AvailableAccessModes}"
+                                  SelectedItem="{Binding AccessMode}"
+                                  HorizontalAlignment="Stretch" />
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel IsVisible="{Binding IsCustomEnvironment}" Spacing="4">
+                    <TextBlock Text="Custom Environment Color (Hex)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBox Classes="compact" Text="{Binding CustomColorHex}" PlaceholderText="#3B82F6" />
+                </StackPanel>
+
+                <!-- SQLite Section -->
+                <StackPanel IsVisible="{Binding IsSqlite}" Spacing="4">
+                    <TextBlock Text="SQLite Database File" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox Grid.Column="0" Classes="compact" Text="{Binding FilePath}" PlaceholderText="C:\path\to\database.sqlite" />
+                        <Button Grid.Column="1" Classes="toolbar-btn" Content="Browse..." Command="{Binding BrowseFileCommand}" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- Server Engine Section (PostgreSQL / MySQL / MariaDB) -->
+                <StackPanel IsVisible="{Binding IsServerEngine}" Spacing="10">
+                    <Grid ColumnDefinitions="*,110" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Text="Host" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBox Classes="compact" Text="{Binding Host}" PlaceholderText="localhost" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="Port" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBox Classes="compact" Text="{Binding Port}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Text="Database" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBox Classes="compact" Text="{Binding Database}" PlaceholderText="{Binding DatabasePlaceholder}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="Username" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBox Classes="compact" Text="{Binding Username}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Password" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBox Classes="compact"
+                                 PasswordChar="•"
+                                 Text="{Binding Password}"
+                                 IsEnabled="{Binding !PromptForPassword}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <CheckBox Content="Prompt for password on connect" IsChecked="{Binding PromptForPassword}" />
+                        <CheckBox Content="Use SSL/TLS" IsChecked="{Binding UseSsl}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Additional Connection Parameters (optional)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBox Classes="compact" Text="{Binding AdditionalParameters}" PlaceholderText="ApplicationName=db-sharper" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Test status -->
+                <Border Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8"
+                        IsVisible="{Binding TestStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{Binding TestStatus}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,14,0,0">
+            <Button Grid.Column="0"
+                    Classes="toolbar-btn"
+                    Content="Test Connection"
+                    Command="{Binding TestConnectionCommand}"
+                    IsEnabled="{Binding !IsTesting}" />
+            <Button Grid.Column="2"
+                    Classes="toolbar-btn"
+                    Content="Cancel"
+                    Click="OnCancelClick" />
+            <Button Grid.Column="3"
+                    Classes="primary-btn"
+                    Content="Save Connection"
+                    Click="OnSaveClick" />
+        </Grid>
+    </Grid>
+</Window>

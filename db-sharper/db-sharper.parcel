@@ -10,8 +10,34 @@
             "property": "AssemblyName"
         },
         "ApplicationName": "DbSharper",
-        "Version": "1.0.1",
-        "Icon": "Assets/app-icon.png"
+        "Version": "1.0.3",
+        "Icon": "Assets/app-icon.png",
+        "FileTypes": [
+            {
+                "Name": "SQLite Database",
+                "Extension": "sqlite",
+                "MimeType": "application/vnd.sqlite3",
+                "NormalizedExtension": "sqlite"
+            },
+            {
+                "Name": "SQLite 3 Database",
+                "Extension": "sqlite3",
+                "MimeType": "application/vnd.sqlite3",
+                "NormalizedExtension": "sqlite3"
+            },
+            {
+                "Name": "SQLite Database File",
+                "Extension": "db",
+                "MimeType": "application/vnd.sqlite3",
+                "NormalizedExtension": "db"
+            },
+            {
+                "Name": "SQLite 3 Database File",
+                "Extension": "db3",
+                "MimeType": "application/vnd.sqlite3",
+                "NormalizedExtension": "db3"
+            }
+        ]
     },
     "LinuxSettings": {
         "CreateBinSymlink": "True"

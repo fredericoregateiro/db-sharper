@@ -5,11 +5,15 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DbSharper.Controls;
+using DbSharper.Core.Maintenance;
 using DbSharper.Core.Models;
+using DbSharper.Core.Providers;
+using DbSharper.Theming;
 using DbSharper.ViewModels;
 using DbSharper.Views;
 
@@ -17,8 +21,11 @@ namespace DbSharper;
 
 public partial class MainWindow : Window
 {
+    private static readonly IBrush InvalidDropBorderBrush = new SolidColorBrush(Color.Parse("#EF4444"));
     private double _savedSidebarWidth = 280;
     private QueryTabViewModel? _observedTab;
+    private string? _cachedDragFilePath;
+    private SqliteFileValidationResult? _cachedDragValidation;
 
     public MainWindow()
     {
@@ -48,6 +55,12 @@ public partial class MainWindow : Window
 
         ConnectionsList.AddHandler(PointerPressedEvent, OnConnectionsListPointerPressed, RoutingStrategies.Tunnel);
         SchemaTreeView.AddHandler(PointerPressedEvent, OnSchemaTreePointerPressed, RoutingStrategies.Tunnel);
+
+        AddHandler(DragDrop.DragEnterEvent, OnWindowFileDragEnter, RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnWindowFileDragOver, RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragLeaveEvent, OnWindowFileDragLeave, RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnWindowFileDrop, RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
+        Deactivated += (_, _) => HideFileDropOverlay();
 
         if (OperatingSystem.IsMacOS())
         {
@@ -148,9 +161,24 @@ public partial class MainWindow : Window
             return file?.TryGetLocalPath();
         };
 
+        vm.PickOpenSqliteFileAsync = async () =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Open SQLite Database",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("SQLite Databases") { Patterns = SqliteFileHelper.FilePickerPatterns },
+                    FilePickerFileTypes.All
+                ]
+            });
+            return files.FirstOrDefault()?.TryGetLocalPath();
+        };
+
         vm.CopyTextToClipboardAsync = async text =>
         {
-            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            var clipboard = GetTopLevel(this)?.Clipboard;
             if (clipboard is not null)
                 await clipboard.SetTextAsync(text);
         };
@@ -219,6 +247,12 @@ public partial class MainWindow : Window
             return await dlg.ShowDialog<bool>(this);
         };
 
+        vm.ShowMaintenanceDialogAsync = async dialogVm =>
+        {
+            var dlg = new DatabaseMaintenanceDialog { DataContext = dialogVm };
+            await dlg.ShowDialog(this);
+        };
+
         vm.OpenPathInExplorer = (path, selectFile) =>
         {
             try
@@ -266,7 +300,7 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainWindowViewModel.ActiveTab))
             {
-                AttachObservedTab(vm, vm.ActiveTab);
+                AttachObservedTab(vm.ActiveTab);
                 SyncResultGridStaging(vm.ActiveTab);
                 SyncJsonViewerHost(vm, vm.ActiveTab);
                 if (vm.ActiveTab is not null)
@@ -288,23 +322,21 @@ public partial class MainWindow : Window
         };
 
         UpdateSidebarColumns(vm.IsSidebarVisible);
-        AttachObservedTab(vm, vm.ActiveTab);
+        AttachObservedTab(vm.ActiveTab);
         SyncResultGridStaging(vm.ActiveTab);
         SyncJsonViewerHost(vm, vm.ActiveTab);
         SyncSettingsHost(vm);
     }
 
-    private void AttachObservedTab(MainWindowViewModel vm, QueryTabViewModel? tab)
+    private void AttachObservedTab(QueryTabViewModel? tab)
     {
         if (ReferenceEquals(_observedTab, tab))
             return;
 
-        if (_observedTab is not null)
-            _observedTab.PropertyChanged -= OnObservedTabPropertyChanged;
+        _observedTab?.PropertyChanged -= OnObservedTabPropertyChanged;
 
         _observedTab = tab;
-        if (_observedTab is not null)
-            _observedTab.PropertyChanged += OnObservedTabPropertyChanged;
+        _observedTab?.PropertyChanged += OnObservedTabPropertyChanged;
     }
 
     private void OnObservedTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -392,7 +424,28 @@ public partial class MainWindow : Window
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
         if (DataContext is MainWindowViewModel vm)
-            await vm.RestoreLastConnectionIfSafeAsync();
+            await vm.InitializeStartupConnectionAsync();
+    }
+
+    public void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+
+        Show();
+        Activate();
+
+        if (OperatingSystem.IsWindows() && !Topmost)
+        {
+            Topmost = true;
+            Topmost = false;
+        }
+    }
+
+    public async Task HandleExternalSqliteFileAsync(string filePath)
+    {
+        if (DataContext is MainWindowViewModel vm)
+            await vm.OpenSqliteFileAsync(filePath);
     }
 
     private void OnConnectionsListPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -410,8 +463,61 @@ public partial class MainWindow : Window
 
     private void OnConnectionsContextMenuOpening(object? sender, CancelEventArgs e)
     {
-        if (ConnectionsList.SelectedItem is not ConnectionItemViewModel)
+        if (DataContext is not MainWindowViewModel vm
+            || ConnectionsList.SelectedItem is not ConnectionItemViewModel item)
+        {
             e.Cancel = true;
+            return;
+        }
+
+        var state = ContextMenuRules.BuildConnectionMenuState(
+            item.Profile,
+            item.IsConnected,
+            vm.ActiveEffectiveEngine,
+            vm.ActiveDatabase);
+
+        ConnectionsContextMenu.Items.Clear();
+
+        if (state.ShowConnect)
+            ConnectionsContextMenu.Items.Add(CreateMenuItem("Connect", async () => await vm.ConnectAsync(item)));
+
+        if (state.ShowTestConnection)
+        {
+            ConnectionsContextMenu.Items.Add(CreateMenuItem(
+                item.IsTesting ? "Testing..." : "Test Connection",
+                async () => await vm.TestConnectionFromMenuAsync(item),
+                isEnabled: !item.IsTesting));
+        }
+
+        if (state.ShowDisconnect)
+            ConnectionsContextMenu.Items.Add(CreateMenuItem("Disconnect", async () => await vm.DisconnectAsync()));
+
+        if (state.ShowRefresh)
+            ConnectionsContextMenu.Items.Add(CreateMenuItem("Refresh", async () => await vm.RefreshConnectionContextAsync()));
+
+        ConnectionsContextMenu.Items.Add(CreateMenuItem("Edit", async () => await vm.EditConnectionCommand.ExecuteAsync(item)));
+        ConnectionsContextMenu.Items.Add(new Separator());
+        ConnectionsContextMenu.Items.Add(CreateMenuItem(
+            "Backup Database...",
+            async () => await vm.OpenBackupDialogForAsync(item, state.MaintenanceTargetDatabase)));
+        ConnectionsContextMenu.Items.Add(CreateMenuItem(
+            "Restore Backup...",
+            async () => await vm.OpenRestoreDialogForAsync(item, state.MaintenanceTargetDatabase)));
+        ConnectionsContextMenu.Items.Add(CreateMenuItem(
+            "Copy Database...",
+            async () => await vm.OpenCopyDatabaseDialogForAsync(item, state.MaintenanceTargetDatabase)));
+
+        if (state.ShowMaintenance)
+        {
+            ConnectionsContextMenu.Items.Add(new Separator());
+            ConnectionsContextMenu.Items.Add(BuildMaintenanceSubmenu(
+                state.MaintenanceOperations,
+                state.IsReadOnly,
+                op => vm.RunMaintenanceOperationAsync(item, state.MaintenanceTargetDatabase, null, null, op)));
+        }
+
+        ConnectionsContextMenu.Items.Add(new Separator());
+        ConnectionsContextMenu.Items.Add(CreateMenuItem("Delete", async () => await vm.DeleteConnectionCommand.ExecuteAsync(item)));
     }
 
     private void OnSchemaTreePointerPressed(object? sender, PointerPressedEventArgs e)
@@ -429,59 +535,180 @@ public partial class MainWindow : Window
 
     private void OnSchemaTreeContextMenuOpening(object? sender, CancelEventArgs e)
     {
-        if (SchemaTreeView.SelectedItem is not SchemaTreeNodeViewModel node)
+        if (DataContext is not MainWindowViewModel vm
+            || SchemaTreeView.SelectedItem is not SchemaTreeNodeViewModel node
+            || vm.ActiveProfile is null)
         {
             e.Cancel = true;
             return;
         }
 
-        bool hasSchema = !string.IsNullOrWhiteSpace(node.SchemaName);
-        bool hasTable = !string.IsNullOrWhiteSpace(node.TableName);
-        SchemaConnectDatabaseMenuItem.IsEnabled = hasSchema;
-        SchemaBrowseTableMenuItem.IsEnabled = hasTable;
-        SchemaSelectTop100MenuItem.IsEnabled = hasTable;
+        var kind = node.Kind switch
+        {
+            SchemaNodeKind.Database => SchemaContextNodeKind.Database,
+            SchemaNodeKind.Schema => SchemaContextNodeKind.Schema,
+            SchemaNodeKind.Table => SchemaContextNodeKind.Table,
+            SchemaNodeKind.View => SchemaContextNodeKind.View,
+            SchemaNodeKind.Column => SchemaContextNodeKind.Column,
+            SchemaNodeKind.Index => SchemaContextNodeKind.Index,
+            SchemaNodeKind.ForeignKey => SchemaContextNodeKind.ForeignKey,
+            _ => SchemaContextNodeKind.Folder
+        };
+
+        var state = ContextMenuRules.BuildSchemaNodeMenuState(
+            kind,
+            node.SchemaName,
+            node.TableName,
+            vm.ActiveEffectiveEngine ?? vm.ActiveProfile.Engine,
+            vm.ActiveDatabase,
+            vm.SupportsDatabaseSwitching,
+            vm.ActiveProfile.AccessMode);
+
+        if (state.CancelMenu)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        var activeConn = vm.Connections.FirstOrDefault(c => c.IsConnected);
+        var groups = new List<List<object>>();
+
+        var connectionGroup = new List<object>();
+        if (state.ShowConnectToDatabase && !string.IsNullOrWhiteSpace(node.SchemaName))
+        {
+            var dbToConnect = node.SchemaName;
+            connectionGroup.Add(CreateMenuItem("Connect to Database", async () => await vm.SwitchDatabaseAsync(dbToConnect)));
+        }
+        if (state.ShowRefreshSchema)
+            connectionGroup.Add(CreateMenuItem("Refresh Schema", async () => await vm.RefreshSchemaAsync()));
+        if (connectionGroup.Count > 0)
+            groups.Add(connectionGroup);
+
+        if (state.ShowDatabaseTransferActions)
+        {
+            var targetDb = node.Kind == SchemaNodeKind.Database && !string.IsNullOrWhiteSpace(node.SchemaName)
+                ? node.SchemaName
+                : vm.ActiveDatabase;
+
+            groups.Add(
+            [
+                CreateMenuItem("Backup Database...", async () => await vm.OpenBackupDialogForAsync(activeConn, targetDb)),
+                CreateMenuItem("Restore Backup...", async () => await vm.OpenRestoreDialogForAsync(activeConn, targetDb)),
+                CreateMenuItem("Copy Database...", async () => await vm.OpenCopyDatabaseDialogForAsync(activeConn, targetDb))
+            ]);
+        }
+
+        var objectGroup = new List<object>();
+        if (!string.IsNullOrWhiteSpace(state.CopyNameLabel))
+        {
+            var textToCopy = node.Title;
+            objectGroup.Add(CreateMenuItem(state.CopyNameLabel, async () =>
+            {
+                if (vm.CopyTextToClipboardAsync is not null)
+                {
+                    await vm.CopyTextToClipboardAsync(textToCopy);
+                    vm.GlobalStatus = $"Copied '{textToCopy}' to clipboard";
+                }
+            }));
+        }
+        if (state.ShowBrowseData && !string.IsNullOrWhiteSpace(node.TableName))
+        {
+            var schemaName = node.SchemaName;
+            var tableName = node.TableName;
+            objectGroup.Add(CreateMenuItem(
+                state.BrowseDataLabel,
+                async () => await vm.OpenTableInActiveOrNewTabAsync(schemaName, tableName)));
+        }
+        if (state.ShowSelectTop100 && !string.IsNullOrWhiteSpace(node.TableName))
+        {
+            var schemaName = node.SchemaName;
+            var tableName = node.TableName;
+            objectGroup.Add(CreateMenuItem(
+                "New SELECT TOP 100",
+                () =>
+                {
+                    vm.InsertSelectTop100(schemaName, tableName);
+                    return Task.CompletedTask;
+                }));
+        }
+        if (objectGroup.Count > 0)
+            groups.Add(objectGroup);
+
+        if (state.ShowMaintenance && activeConn is not null)
+        {
+            var maintSchema = state.MaintenanceScope == MaintenanceTargetScope.Table ? node.SchemaName : null;
+            var maintTable = state.MaintenanceScope == MaintenanceTargetScope.Table ? node.TableName : null;
+            groups.Add(
+            [
+                BuildMaintenanceSubmenu(
+                    state.MaintenanceOperations,
+                    state.IsReadOnly,
+                    op => vm.RunMaintenanceOperationAsync(activeConn, state.MaintenanceTargetDatabase, maintSchema, maintTable, op))
+            ]);
+        }
+
+        if (groups.Count == 0)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        SchemaTreeContextMenu.Items.Clear();
+        for (int g = 0; g < groups.Count; g++)
+        {
+            if (g > 0)
+                SchemaTreeContextMenu.Items.Add(new Separator());
+
+            foreach (var menuItem in groups[g])
+                SchemaTreeContextMenu.Items.Add(menuItem);
+        }
+    }
+
+    private static MenuItem CreateMenuItem(string header, Func<Task> onClick, bool isEnabled = true)
+    {
+        var mi = new MenuItem
+        {
+            Header = header,
+            IsEnabled = isEnabled
+        };
+        mi.Click += async (_, _) => await onClick();
+        return mi;
+    }
+
+    private static MenuItem BuildMaintenanceSubmenu(
+        IReadOnlyList<MaintenanceOperationDescriptor> ops,
+        bool isReadOnly,
+        Func<MaintenanceOperationDescriptor, Task> onInvoke)
+    {
+        var submenu = new MenuItem { Header = "Maintenance" };
+        foreach (var op in ops)
+        {
+            if (op.StartsNewGroup && submenu.Items.Count > 0)
+                submenu.Items.Add(new Separator());
+
+            bool enabled = ContextMenuRules.IsOperationEnabled(op, isReadOnly);
+            var mi = new MenuItem
+            {
+                Header = op.DisplayName,
+                IsEnabled = enabled
+            };
+            ToolTip.SetShowOnDisabled(mi, true);
+            ToolTip.SetTip(mi, enabled ? op.Description : $"Blocked in Read-Only mode. {op.Description}");
+            mi.Click += async (_, _) => await onInvoke(op);
+            submenu.Items.Add(mi);
+        }
+
+        return submenu;
     }
 
     private async void OnConnectionDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
+        if (DataContext is MainWindowViewModel vm
+            && ConnectionsList.SelectedItem is ConnectionItemViewModel item
+            && !item.IsConnected)
+        {
             await vm.ConnectAsync(item);
-    }
-
-    private async void OnConnectMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
-            await vm.ConnectAsync(item);
-    }
-
-    private async void OnEditConnectionMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
-            await vm.EditConnectionCommand.ExecuteAsync(item);
-    }
-
-    private async void OnDeleteConnectionMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
-            await vm.DeleteConnectionCommand.ExecuteAsync(item);
-    }
-
-    private async void OnConnectionBackupMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
-            await vm.OpenBackupDialogForAsync(item, item.IsConnected ? vm.ActiveDatabase : item.Profile.Database);
-    }
-
-    private async void OnConnectionRestoreMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
-            await vm.OpenRestoreDialogForAsync(item, item.IsConnected ? vm.ActiveDatabase : item.Profile.Database);
-    }
-
-    private async void OnConnectionCopyMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm && ConnectionsList.SelectedItem is ConnectionItemViewModel item)
-            await vm.OpenCopyDatabaseDialogForAsync(item, item.IsConnected ? vm.ActiveDatabase : item.Profile.Database);
+        }
     }
 
     private async void OnSchemaTreeDoubleTapped(object? sender, TappedEventArgs e)
@@ -491,69 +718,14 @@ public partial class MainWindow : Window
         {
             if (node.Kind == SchemaNodeKind.Database && !string.IsNullOrWhiteSpace(node.SchemaName))
             {
-                await vm.SwitchDatabaseAsync(node.SchemaName);
+                if (!string.Equals(node.SchemaName, vm.ActiveDatabase, StringComparison.OrdinalIgnoreCase))
+                    await vm.SwitchDatabaseAsync(node.SchemaName);
             }
             else if (node.Kind is SchemaNodeKind.Table or SchemaNodeKind.View
                 && !string.IsNullOrWhiteSpace(node.TableName))
             {
                 await vm.OpenTableInActiveOrNewTabAsync(node.SchemaName, node.TableName);
             }
-        }
-    }
-
-    private async void OnConnectDatabaseMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm
-            && SchemaTreeView.SelectedItem is SchemaTreeNodeViewModel node
-            && !string.IsNullOrWhiteSpace(node.SchemaName))
-        {
-            await vm.SwitchDatabaseAsync(node.SchemaName);
-        }
-    }
-
-    private async void OnSchemaBackupDatabaseMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm
-            && SchemaTreeView.SelectedItem is SchemaTreeNodeViewModel node)
-        {
-            var conn = vm.Connections.FirstOrDefault(c => c.IsConnected);
-            var db = node.Kind == SchemaNodeKind.Database && !string.IsNullOrWhiteSpace(node.SchemaName)
-                ? node.SchemaName
-                : vm.ActiveDatabase;
-            await vm.OpenBackupDialogForAsync(conn, db);
-        }
-    }
-
-    private async void OnSchemaCopyDatabaseMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm
-            && SchemaTreeView.SelectedItem is SchemaTreeNodeViewModel node)
-        {
-            var conn = vm.Connections.FirstOrDefault(c => c.IsConnected);
-            var db = node.Kind == SchemaNodeKind.Database && !string.IsNullOrWhiteSpace(node.SchemaName)
-                ? node.SchemaName
-                : vm.ActiveDatabase;
-            await vm.OpenCopyDatabaseDialogForAsync(conn, db);
-        }
-    }
-
-    private async void OnBrowseTableMenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm
-            && SchemaTreeView.SelectedItem is SchemaTreeNodeViewModel node
-            && !string.IsNullOrWhiteSpace(node.TableName))
-        {
-            await vm.OpenTableInActiveOrNewTabAsync(node.SchemaName, node.TableName);
-        }
-    }
-
-    private void OnSelectTop100MenuClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel vm
-            && SchemaTreeView.SelectedItem is SchemaTreeNodeViewModel node
-            && !string.IsNullOrWhiteSpace(node.TableName))
-        {
-            vm.InsertSelectTop100(node.SchemaName, node.TableName);
         }
     }
 
@@ -594,7 +766,7 @@ public partial class MainWindow : Window
         var vm = DataContext as MainWindowViewModel;
         var item = (sender as Control)?.DataContext as ConnectionItemViewModel;
         ConnectionPickerButton.Flyout?.Hide();
-        if (vm is not null && item is not null)
+        if (vm is not null && item is not null && !item.IsConnected)
             await vm.ConnectAsync(item);
     }
 
@@ -604,6 +776,14 @@ public partial class MainWindow : Window
         ConnectionPickerButton.Flyout?.Hide();
         if (vm is not null)
             await vm.NewConnectionCommand.ExecuteAsync(null);
+    }
+
+    private async void OnQuickOpenSqliteFileClick(object? sender, RoutedEventArgs e)
+    {
+        var vm = DataContext as MainWindowViewModel;
+        ConnectionPickerButton.Flyout?.Hide();
+        if (vm is not null)
+            await vm.OpenSqliteFileDialogCommand.ExecuteAsync(null);
     }
 
     private async void OnQuickDisconnectClick(object? sender, RoutedEventArgs e)
@@ -619,7 +799,7 @@ public partial class MainWindow : Window
         var vm = DataContext as MainWindowViewModel;
         var option = (sender as Control)?.DataContext as DatabaseOptionViewModel;
         DatabasePickerButton.Flyout?.Hide();
-        if (vm is not null && option is not null)
+        if (vm is not null && option is not null && !option.IsSelected)
             await vm.SwitchDatabaseAsync(option.Name);
     }
 
@@ -647,27 +827,6 @@ public partial class MainWindow : Window
             var conn = vm.Connections.FirstOrDefault(c => c.IsConnected);
             await vm.OpenCopyDatabaseDialogForAsync(conn, vm.ActiveDatabase);
         }
-    }
-
-    private async void OnToolbarBackupClick(object? sender, RoutedEventArgs e)
-    {
-        BackupCopyToolbarButton.Flyout?.Hide();
-        if (DataContext is MainWindowViewModel vm)
-            await vm.OpenBackupDialogCommand.ExecuteAsync(null);
-    }
-
-    private async void OnToolbarRestoreClick(object? sender, RoutedEventArgs e)
-    {
-        BackupCopyToolbarButton.Flyout?.Hide();
-        if (DataContext is MainWindowViewModel vm)
-            await vm.OpenRestoreDialogCommand.ExecuteAsync(null);
-    }
-
-    private async void OnToolbarCopyDatabaseClick(object? sender, RoutedEventArgs e)
-    {
-        BackupCopyToolbarButton.Flyout?.Hide();
-        if (DataContext is MainWindowViewModel vm)
-            await vm.OpenCopyDatabaseDialogCommand.ExecuteAsync(null);
     }
 
     private async void OnQuickAccessModeReadOnlyClick(object? sender, RoutedEventArgs e)
@@ -702,6 +861,13 @@ public partial class MainWindow : Window
         if (e.Key == Key.OemComma && e.KeyModifiers == KeyModifiers.Control)
         {
             vm.ToggleSettingsCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.O
+            && (e.KeyModifiers == KeyModifiers.Control
+                || (OperatingSystem.IsMacOS() && e.KeyModifiers == KeyModifiers.Meta)))
+        {
+            vm.OpenSqliteFileDialogCommand.Execute(null);
             e.Handled = true;
         }
         else if (e.Key == Key.B && e.KeyModifiers == KeyModifiers.Control)
@@ -772,5 +938,164 @@ public partial class MainWindow : Window
     {
         if ((sender as Control)?.DataContext is QueryTabViewModel tab && tab.IsRenaming)
             tab.CommitRename();
+    }
+
+    private void OnWindowFileDragEnter(object? sender, DragEventArgs e) =>
+        HandleFileDragPreview(e);
+
+    private void OnWindowFileDragOver(object? sender, DragEventArgs e) =>
+        HandleFileDragPreview(e);
+
+    private void OnWindowFileDragLeave(object? sender, DragEventArgs e)
+    {
+        if (!FileDropOverlay.IsVisible)
+            return;
+
+        var pos = e.GetPosition(this);
+        if (pos.X <= 1 || pos.Y <= 1 || pos.X >= Bounds.Width - 1 || pos.Y >= Bounds.Height - 1)
+            HideFileDropOverlay();
+    }
+
+    private async void OnWindowFileDrop(object? sender, DragEventArgs e)
+    {
+        if (!TryExtractCandidateFilePath(e.DataTransfer, out var candidatePath))
+            return;
+
+        var validation = GetOrEvaluateDragValidation(candidatePath);
+        HideFileDropOverlay();
+        e.Handled = true;
+
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        if (validation.IsValid && !string.IsNullOrWhiteSpace(validation.NormalizedPath))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            await vm.OpenSqliteFileAsync(validation.NormalizedPath);
+        }
+        else
+        {
+            e.DragEffects = DragDropEffects.None;
+            vm.GlobalStatus = validation.ErrorMessage
+                ?? "Unsupported file dropped. Drop a SQLite database (.sqlite, .sqlite3, .db, .db3).";
+        }
+    }
+
+    private void HandleFileDragPreview(DragEventArgs e)
+    {
+        if (!TryExtractCandidateFilePath(e.DataTransfer, out var candidatePath))
+            return;
+
+        var validation = GetOrEvaluateDragValidation(candidatePath);
+        if (validation.IsValid && !string.IsNullOrWhiteSpace(validation.NormalizedPath))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            ShowFileDropOverlay(
+                isValid: true,
+                title: "Drop SQLite database to open",
+                subtitle: Path.GetFileName(validation.NormalizedPath));
+        }
+        else
+        {
+            e.DragEffects = DragDropEffects.None;
+            ShowFileDropOverlay(
+                isValid: false,
+                title: "Unsupported file",
+                subtitle: validation.ErrorMessage ?? "Drop a SQLite database (.sqlite, .sqlite3, .db, .db3).");
+        }
+
+        e.Handled = true;
+    }
+
+    private bool TryExtractCandidateFilePath(IDataTransfer dataTransfer, out string? candidatePath)
+    {
+        candidatePath = null;
+        if (!dataTransfer.Contains(DataFormat.File))
+            return false;
+
+        var items = dataTransfer.TryGetFiles();
+        if (items is null)
+            return true;
+
+        List<string>? localPaths = null;
+        foreach (var item in items)
+        {
+            var localPath = item.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(localPath))
+                continue;
+
+            localPaths ??= [];
+            localPaths.Add(localPath);
+            if (localPaths.Count >= 16)
+                break;
+        }
+
+        if (localPaths is null || localPaths.Count == 0)
+            return true;
+
+        if (localPaths.Count == 1)
+        {
+            candidatePath = localPaths[0];
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(_cachedDragFilePath)
+            && _cachedDragValidation?.IsValid == true
+            && localPaths.Contains(_cachedDragFilePath, StringComparer.Ordinal))
+        {
+            candidatePath = _cachedDragFilePath;
+            return true;
+        }
+
+        foreach (var path in localPaths)
+        {
+            if (SqliteFileHelper.ValidateFile(path).IsValid)
+            {
+                candidatePath = path;
+                return true;
+            }
+        }
+
+        candidatePath = localPaths[0];
+        return true;
+    }
+
+    private SqliteFileValidationResult GetOrEvaluateDragValidation(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return new SqliteFileValidationResult(
+                false,
+                null,
+                "Drop a local SQLite database file (.sqlite, .sqlite3, .db, .db3).");
+        }
+
+        if (string.Equals(_cachedDragFilePath, path, StringComparison.Ordinal)
+            && _cachedDragValidation is { } cached)
+        {
+            return cached;
+        }
+
+        var result = SqliteFileHelper.ValidateFile(path);
+        _cachedDragFilePath = path;
+        _cachedDragValidation = result;
+        return result;
+    }
+
+    private void ShowFileDropOverlay(bool isValid, string title, string subtitle)
+    {
+        FileDropTitleText.Text = title;
+        FileDropSubtitleText.Text = subtitle;
+        FileDropCard.BorderBrush = isValid
+            ? (this.FindResource("AccentBrush") as IBrush ?? new SolidColorBrush(ThemeManager.CurrentPalette.Accent))
+            : InvalidDropBorderBrush;
+        FileDropOverlay.IsVisible = true;
+    }
+
+    private void HideFileDropOverlay()
+    {
+        FileDropOverlay.IsVisible = false;
+        _cachedDragFilePath = null;
+        _cachedDragValidation = null;
     }
 }

@@ -28,13 +28,33 @@ public static partial class SqlSafetyAnalyzer
             case "DESCRIBE":
             case "DESC":
             case "USE":
+            case "CHECK":
                 return SqlDangerLevel.SafeRead;
 
             case "PRAGMA":
-                // PRAGMA name = value is a write; PRAGMA table_info(...) or PRAGMA name is a read
-                return body.Contains('=', StringComparison.Ordinal)
+            {
+                // PRAGMA name = value is a write; PRAGMA optimize updates sqlite_stat1; other PRAGMAs are reads
+                if (body.Contains('=', StringComparison.Ordinal))
+                    return SqlDangerLevel.Write;
+
+                var pragmaBody = SqlDialectHelper.StripLeadingCommentsAndWhitespace(body["PRAGMA".Length..]).Trim();
+                var pragmaName = ExtractFirstWord(pragmaBody);
+                return pragmaName.Equals("optimize", StringComparison.OrdinalIgnoreCase)
                     ? SqlDangerLevel.Write
                     : SqlDangerLevel.SafeRead;
+            }
+
+            case "VACUUM":
+            {
+                var rest = SqlDialectHelper.StripLeadingCommentsAndWhitespace(body["VACUUM".Length..]).Trim();
+                var secondWord = ExtractFirstWord(rest);
+                return secondWord.Equals("FULL", StringComparison.OrdinalIgnoreCase)
+                    ? SqlDangerLevel.Destructive
+                    : SqlDangerLevel.Write;
+            }
+
+            case "REINDEX":
+                return SqlDangerLevel.Destructive;
 
             case "WITH":
                 return ContainsWriteKeywordOutsideLiterals(body)

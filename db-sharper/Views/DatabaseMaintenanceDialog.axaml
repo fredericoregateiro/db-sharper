@@ -1,0 +1,164 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DbSharper.ViewModels"
+        x:Class="DbSharper.Views.DatabaseMaintenanceDialog"
+        x:DataType="vm:DatabaseMaintenanceDialogViewModel"
+        Title="{Binding OperationTitle}"
+        Icon="/Assets/app-icon.ico"
+        Width="680"
+        Height="560"
+        MinWidth="540"
+        MinHeight="430"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="18" RowSpacing="12">
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Spacing="3">
+            <TextBlock Text="{Binding OperationTitle}"
+                       FontSize="17"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{Binding TargetDisplay}"
+                       FontSize="12.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource AccentBrush}" />
+            <TextBlock Text="{Binding OperationDescription}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Status & Progress Card -->
+        <Border Grid.Row="1" Classes="settings-card" Padding="14">
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <Border Grid.Column="0"
+                            Background="{DynamicResource PanelHeaderBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="8,3"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding OutcomeBadgeText}"
+                                       FontSize="10.5"
+                                       FontWeight="Bold"
+                                       IsVisible="{Binding !IsHealthy}"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding OutcomeBadgeText}"
+                                       FontSize="10.5"
+                                       FontWeight="Bold"
+                                       IsVisible="{Binding IsHealthy}"
+                                       Foreground="#22C55E" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding StatusText}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+
+                    <TextBlock Grid.Column="2"
+                               Text="{Binding ElapsedText}"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               IsVisible="{Binding HasElapsed}"
+                               VerticalAlignment="Center" />
+                </Grid>
+
+                <TextBlock Text="{Binding SizeSummaryText}"
+                           FontSize="12"
+                           Foreground="{DynamicResource AccentBrush}"
+                           IsVisible="{Binding HasSizeSummary}" />
+
+                <ProgressBar Minimum="0"
+                             Maximum="100"
+                             Value="{Binding ProgressPercent}"
+                             IsIndeterminate="{Binding IsProgressIndeterminate}"
+                             IsVisible="{Binding IsRunning}"
+                             Height="6" />
+
+                <Border IsVisible="{Binding HasError}"
+                        Background="#451A1A"
+                        BorderBrush="#EF4444"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8">
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="#FCA5A5" />
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Executed SQL -->
+        <Border Grid.Row="2" Classes="settings-card" Padding="12">
+            <StackPanel Spacing="6">
+                <TextBlock Text="SQL"
+                           FontSize="10.5"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBox Text="{Binding ExecutedSql}"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         MaxHeight="68"
+                         FontFamily="Cascadia Code, Consolas, monospace"
+                         FontSize="12"
+                         Background="{DynamicResource EditorBgBrush}"
+                         BorderBrush="{DynamicResource BorderSubtleBrush}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Output / Results -->
+        <Border Grid.Row="3" Classes="settings-card" Padding="12">
+            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+                <TextBlock Grid.Row="0"
+                           Text="OUTPUT"
+                           FontSize="10.5"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBox Grid.Row="1"
+                         Text="{Binding DetailsText}"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="NoWrap"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         FontFamily="Cascadia Code, Consolas, monospace"
+                         FontSize="12"
+                         Background="{DynamicResource EditorBgBrush}"
+                         BorderBrush="{DynamicResource BorderSubtleBrush}" />
+            </Grid>
+        </Border>
+
+        <!-- Footer -->
+        <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+            <Button Grid.Column="0"
+                    Classes="toolbar-btn"
+                    Content="Copy Results"
+                    IsEnabled="{Binding CanCopyDetails}"
+                    Command="{Binding CopyDetailsCommand}" />
+            <Button Grid.Column="2"
+                    Classes="danger-btn"
+                    Content="Cancel"
+                    IsVisible="{Binding IsRunning}"
+                    Command="{Binding CancelCommand}" />
+            <Button Grid.Column="3"
+                    Classes="toolbar-btn"
+                    Content="Run Again"
+                    IsVisible="{Binding !IsRunning}"
+                    IsEnabled="{Binding CanRunAgain}"
+                    Command="{Binding RunAgainCommand}" />
+            <Button Grid.Column="4"
+                    Classes="primary-btn"
+                    Content="Close"
+                    Click="OnCloseClick" />
+        </Grid>
+    </Grid>
+</Window>

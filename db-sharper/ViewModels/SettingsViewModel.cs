@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DbSharper.Core.Export;
 using DbSharper.Core.Models;
+using DbSharper.Core.Platform;
 using DbSharper.Core.Transfer;
 using DbSharper.Theming;
 
@@ -206,6 +207,25 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial bool IsScriptsDirectoryStatusError { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsWindowsFileAssociationRegistered { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanRegisterWindowsFileAssociations { get; set; }
+
+    [ObservableProperty]
+    public partial string FileAssociationExecutableSummary { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string FileAssociationStatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsFileAssociationStatusError { get; set; }
+
+    public bool IsWindowsPlatform => OperatingSystem.IsWindows();
+    public bool HasFileAssociationStatus => !string.IsNullOrWhiteSpace(FileAssociationStatusMessage);
+    public string FileAssociationBadgeText => IsWindowsFileAssociationRegistered ? "Registered" : "Not Registered";
 
     public bool IsAppearanceSelected => SelectedCategory == SettingsCategory.Appearance;
     public bool IsEditorSelected => SelectedCategory == SettingsCategory.Editor;
@@ -418,6 +438,10 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public int TotalConnectionsCount => _main.Connections.Count;
     public string ConnectionsNavLabel => $"Connections ({TotalConnectionsCount})";
     public bool HasAnyConnections => _main.Connections.Count > 0;
+    public bool HasMultipleConnections => _main.Connections.Count > 1;
+    public bool IsConnectionFilterActive => !string.IsNullOrWhiteSpace(ConnectionFilter);
+    public bool IsConnectionReorderEnabled => HasMultipleConnections && !IsConnectionFilterActive;
+    public bool ShowReorderDisabledHint => HasMultipleConnections && IsConnectionFilterActive;
     public bool HasFilteredConnections => FilteredConnections.Count > 0;
     public bool ShowNoFilterMatches => HasAnyConnections && !HasFilteredConnections;
     public bool HasConnectionStatus => !string.IsNullOrWhiteSpace(ConnectionStatusMessage);
@@ -471,6 +495,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         SyncCsvControlsFromMain();
         RebuildFilteredConnections();
         InitializeCliTools();
+        RefreshWindowsFileAssociationState();
     }
 
     public void Dispose()
@@ -499,7 +524,13 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     partial void OnScriptsDirectoryStatusMessageChanged(string value) =>
         OnPropertyChanged(nameof(HasScriptsDirectoryStatus));
 
-    partial void OnConnectionFilterChanged(string value) => RebuildFilteredConnections();
+    partial void OnConnectionFilterChanged(string value)
+    {
+        RebuildFilteredConnections();
+        OnPropertyChanged(nameof(IsConnectionFilterActive));
+        OnPropertyChanged(nameof(IsConnectionReorderEnabled));
+        OnPropertyChanged(nameof(ShowReorderDisabledHint));
+    }
 
     partial void OnConnectionStatusMessageChanged(string value) => OnPropertyChanged(nameof(HasConnectionStatus));
 
@@ -731,6 +762,29 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void MoveConnectionUp(ConnectionItemViewModel? item)
+    {
+        if (!IsConnectionReorderEnabled || item is null)
+            return;
+        _main.MoveConnectionUp(item);
+    }
+
+    [RelayCommand]
+    private void MoveConnectionDown(ConnectionItemViewModel? item)
+    {
+        if (!IsConnectionReorderEnabled || item is null)
+            return;
+        _main.MoveConnectionDown(item);
+    }
+
+    public bool ReorderConnection(ConnectionItemViewModel source, ConnectionItemViewModel target, bool insertAfter)
+    {
+        if (!IsConnectionReorderEnabled)
+            return false;
+        return _main.MoveConnectionTo(source, target, insertAfter);
+    }
+
+    [RelayCommand]
     private async Task ConnectOrDisconnectAsync(ConnectionItemViewModel? item)
     {
         if (item is null)
@@ -953,6 +1007,9 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TotalConnectionsCount));
         OnPropertyChanged(nameof(ConnectionsNavLabel));
         OnPropertyChanged(nameof(HasAnyConnections));
+        OnPropertyChanged(nameof(HasMultipleConnections));
+        OnPropertyChanged(nameof(IsConnectionReorderEnabled));
+        OnPropertyChanged(nameof(ShowReorderDisabledHint));
     }
 
     private void SyncSelectedTheme()
@@ -1071,6 +1128,41 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
         _main.UpdateCliTools(updated);
         _ = RefreshCliToolStatusesAsync();
+    }
+
+    partial void OnIsWindowsFileAssociationRegisteredChanged(bool value) =>
+        OnPropertyChanged(nameof(FileAssociationBadgeText));
+
+    partial void OnFileAssociationStatusMessageChanged(string value) =>
+        OnPropertyChanged(nameof(HasFileAssociationStatus));
+
+    private void RefreshWindowsFileAssociationState()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var (exePath, warning) = WindowsFileAssociationService.ResolveExecutablePath();
+        CanRegisterWindowsFileAssociations = !string.IsNullOrWhiteSpace(exePath);
+        FileAssociationExecutableSummary = exePath ?? warning ?? "DbSharper.exe not found";
+        IsWindowsFileAssociationRegistered = WindowsFileAssociationService.IsRegistered(exePath);
+    }
+
+    [RelayCommand]
+    private void RegisterWindowsFileAssociations()
+    {
+        var (ok, msg) = WindowsFileAssociationService.Register();
+        IsFileAssociationStatusError = !ok;
+        FileAssociationStatusMessage = msg;
+        RefreshWindowsFileAssociationState();
+    }
+
+    [RelayCommand]
+    private void UnregisterWindowsFileAssociations()
+    {
+        var (ok, msg) = WindowsFileAssociationService.Unregister();
+        IsFileAssociationStatusError = !ok;
+        FileAssociationStatusMessage = msg;
+        RefreshWindowsFileAssociationState();
     }
 
     private async Task RefreshCliToolStatusesAsync()

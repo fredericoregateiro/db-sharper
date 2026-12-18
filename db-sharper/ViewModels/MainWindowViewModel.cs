@@ -4,6 +4,7 @@ using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DbSharper.Core.Export;
+using DbSharper.Core.Maintenance;
 using DbSharper.Core.Models;
 using DbSharper.Core.Providers;
 using DbSharper.Core.Sql;
@@ -26,7 +27,11 @@ public partial class MainWindowViewModel : ObservableObject
     private bool _isLoadingState;
     private bool _isSwitchingWorkspace;
     private CancellationTokenSource? _autoSaveCts;
+    private readonly SemaphoreSlim _openSqliteFileGate = new(1, 1);
+    private string? _pendingStartupFilePath;
     private const int AutoSaveDebounceMs = 600;
+
+    public bool HasCompletedStartup { get; private set; }
 
     private SettingsViewModel? _settings;
     private bool _historyLoaded;
@@ -331,12 +336,14 @@ public partial class MainWindowViewModel : ObservableObject
     public Func<string, string, string, Task<bool>>? ConfirmDestructiveSqlAsync { get; set; }
     public Func<string, string, Task<string?>>? PickSaveExportPathAsync { get; set; }
     public Func<string, Task<string?>>? PickDemoDbSavePathAsync { get; set; }
+    public Func<Task<string?>>? PickOpenSqliteFileAsync { get; set; }
     public Func<string, Task>? CopyTextToClipboardAsync { get; set; }
     public Func<string, Task<string?>>? PickFolderAsync { get; set; }
     public Func<string, string?, Task<string?>>? PickExecutablePathAsync { get; set; }
     public Func<BackupDatabaseDialogViewModel, Task>? ShowBackupDialogAsync { get; set; }
     public Func<RestoreBackupDialogViewModel, Task<bool>>? ShowRestoreDialogAsync { get; set; }
     public Func<CopyDatabaseDialogViewModel, Task<bool>>? ShowCopyDatabaseDialogAsync { get; set; }
+    public Func<DatabaseMaintenanceDialogViewModel, Task>? ShowMaintenanceDialogAsync { get; set; }
     public Action<string, bool>? OpenPathInExplorer { get; set; }
 
     public MainWindowViewModel() : this(new AppStorageService())
@@ -346,7 +353,11 @@ public partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(AppStorageService storage)
     {
         _storage = storage;
-        Connections.CollectionChanged += (_, _) => RebuildFilteredQuickConnections();
+        Connections.CollectionChanged += (_, _) =>
+        {
+            RefreshConnectionOrderState();
+            RebuildFilteredQuickConnections();
+        };
         LoadInitialState();
     }
 
@@ -386,6 +397,7 @@ public partial class MainWindowViewModel : ObservableObject
 
             foreach (var profile in _storage.LoadConnections())
                 Connections.Add(new ConnectionItemViewModel(profile));
+            RefreshConnectionOrderState();
             RebuildFilteredQuickConnections();
 
             if (ShowHistoryDrawer)
@@ -418,6 +430,26 @@ public partial class MainWindowViewModel : ObservableObject
         {
             _isLoadingState = false;
         }
+    }
+
+    public void EnqueueStartupFile(string? path)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+            _pendingStartupFilePath = path;
+    }
+
+    public async Task InitializeStartupConnectionAsync()
+    {
+        HasCompletedStartup = true;
+        if (!string.IsNullOrWhiteSpace(_pendingStartupFilePath))
+        {
+            var path = _pendingStartupFilePath;
+            _pendingStartupFilePath = null;
+            await OpenSqliteFileAsync(path);
+            return;
+        }
+
+        await RestoreLastConnectionIfSafeAsync();
     }
 
     public async Task RestoreLastConnectionIfSafeAsync()
@@ -688,6 +720,122 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    public async Task RunMaintenanceOperationAsync(
+        ConnectionItemViewModel? connection,
+        string? targetDatabase,
+        string? schemaName,
+        string? tableName,
+        MaintenanceOperationDescriptor operation)
+    {
+        if (connection is null || ShowMaintenanceDialogAsync is null)
+            return;
+
+        if (connection.Profile.AccessMode == AccessMode.ReadOnly && operation.Safety != MaintenanceSafety.ReadOnly)
+        {
+            GlobalStatus = $"Blocked: '{operation.DisplayName}' requires write access (connection is Read-Only).";
+            return;
+        }
+
+        var effectiveEngine = connection.IsConnected
+            ? (ActiveEffectiveEngine ?? connection.Profile.Engine)
+            : connection.Profile.Engine;
+
+        var dbName = effectiveEngine == DatabaseEngine.Sqlite
+            ? (string.IsNullOrWhiteSpace(connection.Profile.FilePath) ? null : Path.GetFileName(connection.Profile.FilePath))
+            : (!string.IsNullOrWhiteSpace(targetDatabase)
+                ? targetDatabase.Trim()
+                : (connection.IsConnected ? ActiveDatabase : connection.Profile.Database));
+
+        var previewReq = new DatabaseMaintenanceRequest
+        {
+            Profile = connection.Profile,
+            EffectiveEngine = effectiveEngine,
+            DatabaseName = dbName,
+            SchemaName = schemaName,
+            TableName = tableName,
+            Operation = operation
+        };
+
+        var previewSql = DatabaseMaintenanceCatalog.BuildPreviewSql(previewReq);
+        if (operation.Safety == MaintenanceSafety.HeavyConfirmation
+            && connection.Profile.AccessMode == AccessMode.ReadWriteSafe
+            && ConfirmDestructiveSqlAsync is not null)
+        {
+            var confirmed = await ConfirmDestructiveSqlAsync(
+                connection.EnvironmentLabel,
+                $"{operation.DisplayName}: {operation.Description}",
+                previewSql);
+            if (!confirmed)
+            {
+                GlobalStatus = $"{operation.DisplayName} cancelled.";
+                return;
+            }
+        }
+
+        string? password = null;
+        if (effectiveEngine != DatabaseEngine.Sqlite)
+        {
+            if (connection.Profile.PromptForPassword)
+            {
+                if (PromptPasswordAsync is null)
+                    return;
+
+                password = await PromptPasswordAsync(connection.Name);
+                if (password is null)
+                    return;
+            }
+            else
+            {
+                password = _storage.DecryptPassword(connection.Profile);
+            }
+        }
+
+        var request = new DatabaseMaintenanceRequest
+        {
+            Profile = connection.Profile,
+            EffectiveEngine = effectiveEngine,
+            Password = password,
+            DatabaseName = dbName,
+            SchemaName = schemaName,
+            TableName = tableName,
+            Operation = operation
+        };
+
+        var dialogVm = new DatabaseMaintenanceDialogViewModel(request, CopyTextToClipboardAsync);
+        await ShowMaintenanceDialogAsync(dialogVm);
+
+        if (dialogVm.LastResult is { } res)
+        {
+            GlobalStatus = $"{operation.DisplayName}: {res.Summary}";
+            if (res.ShouldRefreshSchema
+                && connection.IsConnected
+                && ActiveProfile?.Id == connection.Id
+                && (effectiveEngine == DatabaseEngine.Sqlite
+                    || string.Equals(dbName, ActiveDatabase, StringComparison.OrdinalIgnoreCase)))
+            {
+                await RefreshSchemaAsync();
+            }
+        }
+    }
+
+    public async Task TestConnectionFromMenuAsync(ConnectionItemViewModel? item)
+    {
+        if (item is null || item.IsTesting)
+            return;
+
+        item.IsTesting = true;
+        GlobalStatus = $"Testing connection to '{item.Name}'...";
+        try
+        {
+            var (_, message) = await TestConnectionProfileAsync(item);
+            GlobalStatus = message;
+        }
+        finally
+        {
+            item.IsTesting = false;
+        }
+    }
+
     [RelayCommand]
     private void CloseTab(QueryTabViewModel? tab)
     {
@@ -738,6 +886,63 @@ public partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     public void CloseSettings() => IsSettingsOpen = false;
+
+    [RelayCommand]
+    private async Task OpenSqliteFileDialogAsync()
+    {
+        if (PickOpenSqliteFileAsync is null)
+            return;
+
+        var path = await PickOpenSqliteFileAsync();
+        if (!string.IsNullOrWhiteSpace(path))
+            await OpenSqliteFileAsync(path);
+    }
+
+    public async Task<bool> OpenSqliteFileAsync(string? rawPath)
+    {
+        await _openSqliteFileGate.WaitAsync();
+        try
+        {
+            var validation = SqliteFileHelper.ValidateFile(rawPath);
+            if (!validation.IsValid || string.IsNullOrWhiteSpace(validation.NormalizedPath))
+            {
+                GlobalStatus = validation.ErrorMessage ?? "Unsupported SQLite file.";
+                return false;
+            }
+
+            var normalizedPath = validation.NormalizedPath;
+            IsSettingsOpen = false;
+
+            if (ActiveProfile?.Engine == DatabaseEngine.Sqlite
+                && SqliteFileHelper.PathsEqual(ActiveProfile.FilePath, normalizedPath))
+            {
+                GlobalStatus = $"Already connected to '{ActiveProfile.Name}' ({Path.GetFileName(normalizedPath)}).";
+                return true;
+            }
+
+            var existingProfile = SqliteFileHelper.FindMatchingProfile(Connections.Select(c => c.Profile), normalizedPath);
+            ConnectionItemViewModel targetItem;
+            if (existingProfile is not null
+                && Connections.FirstOrDefault(c => c.Id == existingProfile.Id) is { } matchedItem)
+            {
+                targetItem = matchedItem;
+            }
+            else
+            {
+                var newProfile = SqliteFileHelper.CreateDefaultProfile(normalizedPath, Connections.Select(c => c.Name));
+                targetItem = new ConnectionItemViewModel(newProfile);
+                Connections.Add(targetItem);
+                PersistConnections();
+            }
+
+            await ConnectAsync(targetItem);
+            return ActiveProfile?.Id == targetItem.Id && ActiveSession is not null;
+        }
+        finally
+        {
+            _openSqliteFileGate.Release();
+        }
+    }
 
     [RelayCommand]
     private async Task NewConnectionAsync()
@@ -862,6 +1067,51 @@ public partial class MainWindowViewModel : ObservableObject
         PersistConnections();
     }
 
+    public bool MoveConnection(int sourceIndex, int targetIndex)
+    {
+        if (!ConnectionOrdering.TryComputeMoveIndex(Connections.Count, sourceIndex, targetIndex, out var destinationIndex))
+            return false;
+
+        var selected = SelectedConnection;
+        Connections.Move(sourceIndex, destinationIndex);
+        if (selected is not null && !ReferenceEquals(SelectedConnection, selected) && Connections.Contains(selected))
+            SelectedConnection = selected;
+
+        PersistConnections();
+        return true;
+    }
+
+    public bool MoveConnectionUp(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return false;
+
+        int idx = Connections.IndexOf(item);
+        return MoveConnection(idx, idx - 1);
+    }
+
+    public bool MoveConnectionDown(ConnectionItemViewModel? item)
+    {
+        if (item is null)
+            return false;
+
+        int idx = Connections.IndexOf(item);
+        return MoveConnection(idx, idx + 1);
+    }
+
+    public bool MoveConnectionTo(ConnectionItemViewModel? source, ConnectionItemViewModel? target, bool insertAfter)
+    {
+        if (source is null || target is null)
+            return false;
+
+        int sourceIdx = Connections.IndexOf(source);
+        int targetIdx = Connections.IndexOf(target);
+        if (!ConnectionOrdering.TryComputeDropTargetIndex(Connections.Count, sourceIdx, targetIdx, insertAfter, out var destIdx))
+            return false;
+
+        return MoveConnection(sourceIdx, destIdx);
+    }
+
     public async Task<(bool Success, string Message)> TestConnectionProfileAsync(ConnectionItemViewModel? item)
     {
         if (item is null)
@@ -895,56 +1145,6 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             return (false, $"Connection to '{item.Name}' failed: {ex.Message}");
-        }
-    }
-
-    [RelayCommand]
-    private async Task CreateDemoDatabaseAsync()
-    {
-        string? filePath = PickDemoDbSavePathAsync is not null
-            ? await PickDemoDbSavePathAsync("db-sharper-demo.sqlite")
-            : Path.Combine(_storage.RootDirectory, "demo-ecommerce.sqlite");
-
-        if (string.IsNullOrWhiteSpace(filePath))
-            return;
-
-        try
-        {
-            DemoDatabaseCreator.CreateSampleDatabase(filePath);
-            var profile = new ConnectionProfile
-            {
-                Name = "Demo E-Commerce (SQLite)",
-                Engine = DatabaseEngine.Sqlite,
-                Environment = EnvironmentKind.Development,
-                AccessMode = AccessMode.ReadWriteSafe,
-                FilePath = filePath
-            };
-
-            var item = new ConnectionItemViewModel(profile);
-            Connections.Add(item);
-            PersistConnections();
-            await ConnectAsync(item);
-
-            if (ActiveTab is not null && string.IsNullOrWhiteSpace(ActiveTab.SqlText))
-            {
-                ActiveTab.SqlText = """
-                    -- Try schema-aware autocomplete (type "o." or "JOIN ") and Ctrl+Enter to run!
-                    SELECT
-                        o.id AS order_id,
-                        c.full_name,
-                        c.country,
-                        o.status,
-                        o.total_amount
-                    FROM orders o
-                    JOIN customers c ON c.id = o.customer_id
-                    ORDER BY o.total_amount DESC
-                    LIMIT 50;
-                    """;
-            }
-        }
-        catch (Exception ex)
-        {
-            GlobalStatus = $"Failed to create demo DB: {ex.Message}";
         }
     }
 
@@ -1488,6 +1688,16 @@ public partial class MainWindowViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasAvailableDatabases));
         OnPropertyChanged(nameof(HasFilteredDatabases));
+    }
+
+    private void RefreshConnectionOrderState()
+    {
+        for (int i = 0; i < Connections.Count; i++)
+        {
+            var item = Connections[i];
+            item.CanMoveUp = i > 0;
+            item.CanMoveDown = i < Connections.Count - 1;
+        }
     }
 
     private void RebuildFilteredQuickConnections()

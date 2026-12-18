@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using DbSharper.Core.Providers;
 using DbSharper.ViewModels;
 
 namespace DbSharper.Views;
@@ -27,7 +28,7 @@ public partial class ConnectionDialog : Window
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("SQLite Databases") { Patterns = ["*.sqlite", "*.sqlite3", "*.db", "*.db3"] },
+                new FilePickerFileType("SQLite Databases") { Patterns = SqliteFileHelper.FilePickerPatterns },
                 FilePickerFileTypes.All
             ]
         });

@@ -471,4 +471,88 @@ public sealed class StorageAndExportTests : IDisposable
         DataExporter.ExportCsv(result, ms, options);
         return ms.ToArray();
     }
+
+    [Fact]
+    public void ConnectionOrdering_TryComputeMoveIndex_AndMove_HandlesValidAndBoundaryCases()
+    {
+        Assert.False(ConnectionOrdering.TryComputeMoveIndex(0, 0, 0, out _));
+        Assert.False(ConnectionOrdering.TryComputeMoveIndex(1, 0, 0, out _));
+        Assert.False(ConnectionOrdering.TryComputeMoveIndex(3, -1, 1, out _));
+        Assert.False(ConnectionOrdering.TryComputeMoveIndex(3, 3, 1, out _));
+        Assert.False(ConnectionOrdering.TryComputeMoveIndex(3, 0, -1, out _));
+        Assert.False(ConnectionOrdering.TryComputeMoveIndex(3, 2, 3, out _));
+
+        Assert.True(ConnectionOrdering.TryComputeMoveIndex(3, 2, 0, out int destUp));
+        Assert.Equal(0, destUp);
+
+        Assert.True(ConnectionOrdering.TryComputeMoveIndex(3, 0, 5, out int destClamped));
+        Assert.Equal(2, destClamped);
+
+        var items = new List<string> { "A", "B", "C" };
+        Assert.False(ConnectionOrdering.Move(items, 0, -1));
+        Assert.False(ConnectionOrdering.Move(items, 2, 3));
+        Assert.Equal(["A", "B", "C"], items);
+
+        Assert.True(ConnectionOrdering.Move(items, 2, 0));
+        Assert.Equal(["C", "A", "B"], items);
+
+        Assert.True(ConnectionOrdering.Move(items, 0, 1));
+        Assert.Equal(["A", "C", "B"], items);
+    }
+
+    [Fact]
+    public void ConnectionOrdering_TryComputeDropTargetIndex_HandlesAllDragDirectionsAndNoOps()
+    {
+        // Out of range / invalid / same item
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(1, 0, 0, false, out _));
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(3, -1, 1, false, out _));
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(3, 1, 3, false, out _));
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(3, 1, 1, false, out _));
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(3, 1, 1, true, out _));
+
+        // Adjacent no-op drops: dropping item 0 before item 1, or item 1 after item 0
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(3, 0, 1, insertAfter: false, out _));
+        Assert.False(ConnectionOrdering.TryComputeDropTargetIndex(3, 1, 0, insertAfter: true, out _));
+
+        // Dragging top -> down: item 0 after item 1 -> index 1
+        Assert.True(ConnectionOrdering.TryComputeDropTargetIndex(3, 0, 1, insertAfter: true, out int dest1));
+        Assert.Equal(1, dest1);
+
+        // Dragging top -> down: item 0 before item 2 -> index 1
+        Assert.True(ConnectionOrdering.TryComputeDropTargetIndex(3, 0, 2, insertAfter: false, out int dest2));
+        Assert.Equal(1, dest2);
+
+        // Dragging top -> down: item 0 after item 2 -> index 2
+        Assert.True(ConnectionOrdering.TryComputeDropTargetIndex(3, 0, 2, insertAfter: true, out int dest3));
+        Assert.Equal(2, dest3);
+
+        // Dragging bottom -> up: item 2 before item 0 -> index 0
+        Assert.True(ConnectionOrdering.TryComputeDropTargetIndex(3, 2, 0, insertAfter: false, out int dest4));
+        Assert.Equal(0, dest4);
+
+        // Dragging bottom -> up: item 2 after item 0 -> index 1
+        Assert.True(ConnectionOrdering.TryComputeDropTargetIndex(3, 2, 0, insertAfter: true, out int dest5));
+        Assert.Equal(1, dest5);
+    }
+
+    [Fact]
+    public void AppStorageService_PreservesReorderedConnectionsOrder()
+    {
+        var storage = new AppStorageService(_tempDir);
+        var profiles = new List<ConnectionProfile>
+        {
+            new() { Name = "SQLITE DESKTOP", Engine = DatabaseEngine.Sqlite, FilePath = "solria.db" },
+            new() { Name = "MARIADB LOCAL", Engine = DatabaseEngine.MariaDb, Host = "localhost", Port = 3306 },
+            new() { Name = "PROD", Engine = DatabaseEngine.MariaDb, Host = "94.46.168.180", Port = 3306 }
+        };
+
+        storage.SaveConnections(profiles);
+        Assert.Equal(["SQLITE DESKTOP", "MARIADB LOCAL", "PROD"], storage.LoadConnections().Select(p => p.Name));
+
+        Assert.True(ConnectionOrdering.Move(profiles, 2, 0));
+        storage.SaveConnections(profiles);
+
+        var reloaded = storage.LoadConnections();
+        Assert.Equal(["PROD", "SQLITE DESKTOP", "MARIADB LOCAL"], reloaded.Select(p => p.Name));
+    }
 }

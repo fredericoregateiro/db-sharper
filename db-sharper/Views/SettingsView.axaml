@@ -234,6 +234,68 @@
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </StackPanel>
                         </Border>
+
+                        <Border Classes="settings-card" IsVisible="{Binding IsWindowsPlatform}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Grid.Column="0" Spacing="3">
+                                        <TextBlock Text="Windows File Explorer Integration"
+                                                   FontSize="13.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Register DbSharper for .sqlite, .sqlite3, .db, and .db3 files in Windows Explorer (current user only — no administrator rights required)."
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                        <Border IsVisible="{Binding IsWindowsFileAssociationRegistered}"
+                                                Background="#16A34A"
+                                                CornerRadius="10"
+                                                Padding="9,3">
+                                            <TextBlock Text="{Binding FileAssociationBadgeText}"
+                                                       FontSize="10.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="White" />
+                                        </Border>
+                                        <Border IsVisible="{Binding !IsWindowsFileAssociationRegistered}"
+                                                Background="{DynamicResource PanelHeaderBgBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="9,3">
+                                            <TextBlock Text="{Binding FileAssociationBadgeText}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="{Binding FileAssociationExecutableSummary}"
+                                           FontFamily="Cascadia Code, Consolas, monospace"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="primary-btn"
+                                            Content="Register in Explorer"
+                                            Command="{Binding RegisterWindowsFileAssociationsCommand}"
+                                            IsEnabled="{Binding CanRegisterWindowsFileAssociations}" />
+                                    <Button Classes="toolbar-btn"
+                                            Content="Unregister"
+                                            Command="{Binding UnregisterWindowsFileAssociationsCommand}"
+                                            IsEnabled="{Binding IsWindowsFileAssociationRegistered}" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding FileAssociationStatusMessage}"
+                                           IsVisible="{Binding HasFileAssociationStatus}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- 2. SQL EDITOR TYPOGRAPHY -->
@@ -1047,7 +1109,7 @@
                                            FontSize="17"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="Create, edit, duplicate, test, connect, or remove saved database connection profiles."
+                                <TextBlock Text="Create, reorder, edit, duplicate, test, connect, or remove saved database connection profiles."
                                            FontSize="12.5"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </StackPanel>
@@ -1061,6 +1123,12 @@
                         <TextBox Classes="compact"
                                  Text="{Binding ConnectionFilter}"
                                  PlaceholderText="Filter connections by name, engine, host, path, or environment..." />
+
+                        <TextBlock Text="Clear the filter to reorder connections."
+                                   IsVisible="{Binding ShowReorderDisabledHint}"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="2,-8,0,0" />
 
                         <!-- Connection Test / Action Feedback Banner -->
                         <Border IsVisible="{Binding HasConnectionStatus}"
@@ -1112,134 +1180,206 @@
                         </Border>
 
                         <!-- Connections List -->
-                        <ItemsControl ItemsSource="{Binding FilteredConnections}">
+                        <ItemsControl x:Name="ConnectionsSettingsList"
+                                      ItemsSource="{Binding FilteredConnections}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ConnectionItemViewModel">
-                                    <Border Classes="settings-card" Margin="0,0,0,10">
-                                        <Grid ColumnDefinitions="4,*,Auto" ColumnSpacing="14">
-                                            <!-- Environment Accent Bar -->
-                                            <Border Grid.Column="0"
-                                                    CornerRadius="2"
-                                                    Background="{Binding AccentBrush}" />
-
-                                            <!-- Connection Metadata -->
-                                            <StackPanel Grid.Column="1" Spacing="5">
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <TextBlock Text="{Binding Name}"
-                                                               FontSize="14.5"
-                                                               FontWeight="SemiBold"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-
-                                                    <Border IsVisible="{Binding IsConnected}"
-                                                            Background="#16A34A"
-                                                            CornerRadius="4"
-                                                            Padding="6,1"
-                                                            VerticalAlignment="Center">
-                                                        <TextBlock Text="CONNECTED"
-                                                                   FontSize="10"
-                                                                   FontWeight="Bold"
-                                                                   Foreground="White" />
+                                    <Grid Margin="0,0,0,10">
+                                        <Border Classes="settings-card connection-card"
+                                                DragDrop.AllowDrop="True">
+                                            <Grid ColumnDefinitions="Auto,4,*,Auto" ColumnSpacing="12">
+                                                <!-- Reorder Controls -->
+                                                <StackPanel Grid.Column="0"
+                                                            Orientation="Horizontal"
+                                                            Spacing="4"
+                                                            VerticalAlignment="Center"
+                                                            IsVisible="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).HasMultipleConnections}"
+                                                            IsEnabled="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).IsConnectionReorderEnabled}">
+                                                    <Border Classes="drag-handle"
+                                                            ToolTip.Tip="Drag to reorder"
+                                                            PointerPressed="OnConnectionDragHandlePointerPressed"
+                                                            PointerMoved="OnConnectionDragHandlePointerMoved"
+                                                            PointerReleased="OnConnectionDragHandlePointerReleased">
+                                                        <Path Width="9"
+                                                              Height="14"
+                                                              Stretch="Uniform"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center"
+                                                              Fill="{DynamicResource TextSecondaryBrush}"
+                                                              Data="M1,1 H3 V3 H1 Z M6,1 H8 V3 H6 Z M1,6 H3 V8 H1 Z M6,6 H8 V8 H6 Z M1,11 H3 V13 H1 Z M6,11 H8 V13 H6 Z" />
                                                     </Border>
-
-                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
-                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="4"
-                                                            Padding="6,1"
-                                                            VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding EngineBadge}"
-                                                                   FontSize="10.5"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    </Border>
-
-                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
-                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="4"
-                                                            Padding="6,1"
-                                                            VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding EnvironmentLabel}"
-                                                                   FontSize="10.5"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    </Border>
-
-                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
-                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="4"
-                                                            Padding="6,1"
-                                                            VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding AccessModeLabel}"
-                                                                   FontSize="10.5"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    </Border>
+                                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                        <Button Classes="reorder-btn"
+                                                                IsEnabled="{Binding CanMoveUp}"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).MoveConnectionUpCommand}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip.Tip="Move up">
+                                                            <Path Width="10"
+                                                                  Height="6"
+                                                                  Stretch="Uniform"
+                                                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                                                  StrokeThickness="1.6"
+                                                                  StrokeLineCap="Round"
+                                                                  StrokeJoin="Round"
+                                                                  Data="M1,5 L5,1 L9,5" />
+                                                        </Button>
+                                                        <Button Classes="reorder-btn"
+                                                                IsEnabled="{Binding CanMoveDown}"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).MoveConnectionDownCommand}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip.Tip="Move down">
+                                                            <Path Width="10"
+                                                                  Height="6"
+                                                                  Stretch="Uniform"
+                                                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                                                  StrokeThickness="1.6"
+                                                                  StrokeLineCap="Round"
+                                                                  StrokeJoin="Round"
+                                                                  Data="M1,1 L5,5 L9,1" />
+                                                        </Button>
+                                                    </StackPanel>
                                                 </StackPanel>
 
-                                                <TextBlock Text="{Binding FullEndpointDetail}"
-                                                           FontFamily="Cascadia Code, Consolas, monospace"
-                                                           FontSize="12"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <!-- Environment Accent Bar -->
+                                                <Border Grid.Column="1"
+                                                        CornerRadius="2"
+                                                        Background="{Binding AccentBrush}" />
 
-                                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                                    <TextBlock Text="{Binding UsernameSummary}"
-                                                               FontSize="11.5"
+                                                <!-- Connection Metadata -->
+                                                <StackPanel Grid.Column="2" Spacing="5">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontSize="14.5"
+                                                                   FontWeight="SemiBold"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                                                        <Border IsVisible="{Binding IsConnected}"
+                                                                Background="#16A34A"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="CONNECTED"
+                                                                       FontSize="10"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="White" />
+                                                        </Border>
+
+                                                        <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding EngineBadge}"
+                                                                       FontSize="10.5"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        </Border>
+
+                                                        <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding EnvironmentLabel}"
+                                                                       FontSize="10.5"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        </Border>
+
+                                                        <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding AccessModeLabel}"
+                                                                       FontSize="10.5"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+
+                                                    <TextBlock Text="{Binding FullEndpointDetail}"
+                                                               FontFamily="Cascadia Code, Consolas, monospace"
+                                                               FontSize="12"
+                                                               TextTrimming="CharacterEllipsis"
                                                                Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    <TextBlock Text="{Binding SecuritySummary}"
-                                                               IsVisible="{Binding HasSecuritySummary}"
-                                                               FontSize="11.5"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    <TextBlock Text="{Binding LastConnectedText}"
-                                                               FontSize="11.5"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                                        <TextBlock Text="{Binding UsernameSummary}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding SecuritySummary}"
+                                                                   IsVisible="{Binding HasSecuritySummary}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding LastConnectedText}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </StackPanel>
                                                 </StackPanel>
-                                            </StackPanel>
 
-                                            <!-- Action Buttons -->
-                                            <StackPanel Grid.Column="2"
-                                                        Orientation="Horizontal"
-                                                        Spacing="6"
-                                                        VerticalAlignment="Center">
-                                                <Button Classes="toolbar-btn"
-                                                        Content="{Binding ConnectButtonText}"
-                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConnectOrDisconnectCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Classes="toolbar-btn"
-                                                        Content="{Binding TestButtonText}"
-                                                        IsEnabled="{Binding !IsTesting}"
-                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).TestConnectionCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Classes="toolbar-btn"
-                                                        Content="Edit"
-                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).EditConnectionCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Classes="toolbar-btn"
-                                                        Content="Duplicate"
-                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).DuplicateConnectionCommand}"
-                                                        CommandParameter="{Binding}" />
-
-                                                <Button Classes="toolbar-btn"
-                                                        Content="Delete"
-                                                        IsVisible="{Binding !IsPendingDelete}"
-                                                        Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).RequestDeleteConnectionCommand}"
-                                                        CommandParameter="{Binding}" />
-
-                                                <StackPanel Orientation="Horizontal"
+                                                <!-- Action Buttons -->
+                                                <StackPanel Grid.Column="3"
+                                                            Orientation="Horizontal"
                                                             Spacing="6"
-                                                            IsVisible="{Binding IsPendingDelete}">
-                                                    <Button Classes="danger-btn"
-                                                            Content="Confirm Delete"
-                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConfirmDeleteConnectionCommand}"
+                                                            VerticalAlignment="Center">
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="{Binding ConnectButtonText}"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConnectOrDisconnectCommand}"
                                                             CommandParameter="{Binding}" />
                                                     <Button Classes="toolbar-btn"
-                                                            Content="Cancel"
-                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).CancelDeleteConnectionCommand}"
+                                                            Content="{Binding TestButtonText}"
+                                                            IsEnabled="{Binding !IsTesting}"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).TestConnectionCommand}"
                                                             CommandParameter="{Binding}" />
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="Edit"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).EditConnectionCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="Duplicate"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).DuplicateConnectionCommand}"
+                                                            CommandParameter="{Binding}" />
+
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="Delete"
+                                                            IsVisible="{Binding !IsPendingDelete}"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).RequestDeleteConnectionCommand}"
+                                                            CommandParameter="{Binding}" />
+
+                                                    <StackPanel Orientation="Horizontal"
+                                                                Spacing="6"
+                                                                IsVisible="{Binding IsPendingDelete}">
+                                                        <Button Classes="danger-btn"
+                                                                Content="Confirm Delete"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConfirmDeleteConnectionCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="toolbar-btn"
+                                                                Content="Cancel"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).CancelDeleteConnectionCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
                                                 </StackPanel>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Drop Position Indicators -->
+                                        <Border Height="2"
+                                                Margin="4,-5,4,0"
+                                                VerticalAlignment="Top"
+                                                CornerRadius="1"
+                                                Background="{DynamicResource AccentBrush}"
+                                                IsHitTestVisible="False"
+                                                IsVisible="{Binding IsDropTargetBefore}" />
+                                        <Border Height="2"
+                                                Margin="4,0,4,-5"
+                                                VerticalAlignment="Bottom"
+                                                CornerRadius="1"
+                                                Background="{DynamicResource AccentBrush}"
+                                                IsHitTestVisible="False"
+                                                IsVisible="{Binding IsDropTargetAfter}" />
+                                    </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>

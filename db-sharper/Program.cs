@@ -1,4 +1,6 @@
 ﻿using Avalonia;
+using DbSharper.Core.Platform;
+using DbSharper.Core.Providers;
 using DbSharper.Core.Storage;
 using System;
 
@@ -7,13 +9,50 @@ namespace DbSharper;
 class Program
 {
     private const long MaxSkiaGpuCacheBytes = 16L * 1024 * 1024;
+    internal static SingleInstanceIpcService? InstanceIpc { get; private set; }
 
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
     [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp()
-        .StartWithClassicDesktopLifetime(args);
+    public static void Main(string[] args)
+    {
+        bool forceNewWindow = Array.Exists(
+            args,
+            a => string.Equals(a, "--new-window", StringComparison.OrdinalIgnoreCase));
+
+        if (!forceNewWindow)
+        {
+            var storageRoot = new AppStorageService().RootDirectory;
+            var ipc = SingleInstanceIpcService.TryAcquirePrimary(lockDirectory: storageRoot);
+            if (!ipc.IsPrimaryInstance)
+            {
+                var files = SqliteFileHelper.ExtractFilePathsFromArgs(args);
+                if (ipc.TryForwardToPrimary(files))
+                {
+                    ipc.Dispose();
+                    return;
+                }
+
+                ipc.Dispose();
+            }
+            else
+            {
+                InstanceIpc = ipc;
+            }
+        }
+
+        try
+        {
+            BuildAvaloniaApp()
+                .StartWithClassicDesktopLifetime(args);
+        }
+        finally
+        {
+            InstanceIpc?.Dispose();
+            InstanceIpc = null;
+        }
+    }
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()

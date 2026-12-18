@@ -19,6 +19,18 @@ public partial class ConnectionItemViewModel(ConnectionProfile profile) : Observ
     [ObservableProperty]
     public partial bool IsTesting { get; set; }
 
+    [ObservableProperty]
+    public partial bool CanMoveUp { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanMoveDown { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsDropTargetBefore { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsDropTargetAfter { get; set; }
+
     public string Id => Profile.Id;
     public string Name => Profile.Name;
     public string EngineBadge => Profile.Engine switch

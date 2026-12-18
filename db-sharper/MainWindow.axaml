@@ -20,6 +20,7 @@
         ExtendClientAreaTitleBarHeightHint="40"
         WindowDecorations="Full"
         chrome:WindowDrawnDecorations.TitleBarDecorations="None"
+        DragDrop.AllowDrop="True"
         Background="{DynamicResource AppBgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
 
@@ -40,7 +41,10 @@
         </Style>
     </Window.Styles>
 
-    <Grid x:Name="WindowRootGrid" RowDefinitions="40,*,Auto">
+    <Grid x:Name="WindowRootGrid"
+          RowDefinitions="40,*,Auto"
+          Background="Transparent"
+          DragDrop.AllowDrop="True">
         <!-- Integrated Top Application Toolbar / Title Bar -->
         <Border x:Name="TopToolbarChrome"
                 Grid.Row="0"
@@ -143,6 +147,16 @@
 
                                         <Button Classes="flyout-item-btn" Click="OnQuickNewConnectionClick">
                                             <TextBlock Text="+ New Connection..." FontSize="12.5" FontWeight="SemiBold" />
+                                        </Button>
+                                        <Button Classes="flyout-item-btn" Click="OnQuickOpenSqliteFileClick">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Open SQLite File..." FontSize="12.5" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="Ctrl+O"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
                                         </Button>
                                         <Button Classes="flyout-item-btn"
                                                 Click="OnQuickDisconnectClick"
@@ -509,47 +523,7 @@
                             VerticalAlignment="Center"
                             Margin="0,0,6,0"
                             chrome:WindowDecorationProperties.ElementRole="User">
-                    <Button Classes="chrome-primary-btn"
-                            Content="+ Connection"
-                            Command="{Binding NewConnectionCommand}" />
-                    <Button Classes="chrome-action-btn"
-                            Content="Demo DB"
-                            Command="{Binding CreateDemoDatabaseCommand}"
-                            ToolTip.Tip="Create a sample SQLite e-commerce database to test queries, joins, plans, and inline editing" />
-                    <Button x:Name="BackupCopyToolbarButton"
-                            Classes="chrome-action-btn"
-                            Content="Backup / Copy ▾"
-                            ToolTip.Tip="Backup, restore, or copy databases between servers">
-                        <Button.Flyout>
-                            <Flyout Placement="BottomEdgeAlignedLeft">
-                                <Border Width="250" Padding="4">
-                                    <StackPanel Spacing="2">
-                                        <Button Classes="flyout-item-btn" Click="OnToolbarBackupClick">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="Backup Database..." FontSize="12.5" FontWeight="SemiBold" />
-                                                <TextBlock Text="Export to .sql, .sql.gz, .dump, or .sqlite" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Button>
-                                        <Button Classes="flyout-item-btn" Click="OnToolbarRestoreClick">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="Restore Backup..." FontSize="12.5" FontWeight="SemiBold" />
-                                                <TextBlock Text="Restore a backup file into a target DB" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Button>
-                                        <Button Classes="flyout-item-btn" Click="OnToolbarCopyDatabaseClick">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="Copy Database Between Servers..." FontSize="12.5" FontWeight="SemiBold" />
-                                                <TextBlock Text="Stream schema &amp; data directly to another server" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                            </StackPanel>
-                                        </Button>
-                                    </StackPanel>
-                                </Border>
-                            </Flyout>
-                        </Button.Flyout>
-                    </Button>
-                    <Button Classes="chrome-action-btn"
-                            Content="+ Tab"
-                            Command="{Binding AddNewTabCommand}" />
+                    
                     <Button Classes="chrome-action-btn"
                             Classes.active="{Binding ShowHistoryDrawer}"
                             Content="History"
@@ -655,12 +629,27 @@
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center" />
-                            <Button Grid.Column="1"
-                                    Classes="toolbar-btn"
-                                    Padding="6,2"
-                                    FontSize="11"
-                                    Content="+"
-                                    Command="{Binding NewConnectionCommand}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                <Button Classes="toolbar-btn"
+                                        Padding="5,2"
+                                        Command="{Binding OpenSqliteFileDialogCommand}"
+                                        ToolTip.Tip="Open SQLite File... (Ctrl+O)">
+                                    <Path Width="13"
+                                          Height="11"
+                                          Stretch="Uniform"
+                                          Stroke="{DynamicResource TextSecondaryBrush}"
+                                          StrokeThickness="1.5"
+                                          StrokeLineCap="Round"
+                                          StrokeJoin="Round"
+                                          Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z" />
+                                </Button>
+                                <Button Classes="toolbar-btn"
+                                        Padding="6,2"
+                                        FontSize="11"
+                                        Content="+"
+                                        Command="{Binding NewConnectionCommand}"
+                                        ToolTip.Tip="New Connection..." />
+                            </StackPanel>
                         </Grid>
 
                         <ListBox Grid.Row="1"
@@ -671,20 +660,11 @@
                                  BorderThickness="0"
                                  DoubleTapped="OnConnectionDoubleTapped">
                             <ListBox.ContextMenu>
-                                <ContextMenu Opening="OnConnectionsContextMenuOpening">
-                                    <MenuItem Header="Connect" Click="OnConnectMenuClick" />
-                                    <MenuItem Header="Edit" Click="OnEditConnectionMenuClick" />
-                                    <Separator />
-                                    <MenuItem Header="Backup Database..." Click="OnConnectionBackupMenuClick" />
-                                    <MenuItem Header="Restore Backup..." Click="OnConnectionRestoreMenuClick" />
-                                    <MenuItem Header="Copy Database..." Click="OnConnectionCopyMenuClick" />
-                                    <Separator />
-                                    <MenuItem Header="Delete" Click="OnDeleteConnectionMenuClick" />
-                                </ContextMenu>
+                                <ContextMenu x:Name="ConnectionsContextMenu" Opening="OnConnectionsContextMenuOpening" />
                             </ListBox.ContextMenu>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ConnectionItemViewModel">
-                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="2,2">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="2,2">
                                         <Border Grid.Column="0"
                                                 Width="8"
                                                 Height="8"
@@ -712,6 +692,15 @@
                                                        FontSize="10"
                                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                                         </Border>
+
+                                        <TextBlock Grid.Column="3"
+                                                   Text="✓"
+                                                   FontSize="12"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource AccentBrush}"
+                                                   IsVisible="{Binding IsConnected}"
+                                                   VerticalAlignment="Center"
+                                                   ToolTip.Tip="Connected" />
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
@@ -753,14 +742,7 @@
                                 </Style>
                             </TreeView.Styles>
                             <TreeView.ContextMenu>
-                                <ContextMenu Opening="OnSchemaTreeContextMenuOpening">
-                                    <MenuItem x:Name="SchemaConnectDatabaseMenuItem" Header="Connect to Database" Click="OnConnectDatabaseMenuClick" />
-                                    <MenuItem x:Name="SchemaBackupDatabaseMenuItem" Header="Backup Database..." Click="OnSchemaBackupDatabaseMenuClick" />
-                                    <MenuItem x:Name="SchemaCopyDatabaseMenuItem" Header="Copy Database..." Click="OnSchemaCopyDatabaseMenuClick" />
-                                    <Separator />
-                                    <MenuItem x:Name="SchemaBrowseTableMenuItem" Header="Browse Table Data" Click="OnBrowseTableMenuClick" />
-                                    <MenuItem x:Name="SchemaSelectTop100MenuItem" Header="New SELECT TOP 100" Click="OnSelectTop100MenuClick" />
-                                </ContextMenu>
+                                <ContextMenu x:Name="SchemaTreeContextMenu" Opening="OnSchemaTreeContextMenuOpening" />
                             </TreeView.ContextMenu>
                             <TreeView.ItemTemplate>
                                 <TreeDataTemplate x:DataType="vm:SchemaTreeNodeViewModel"
@@ -1238,10 +1220,62 @@
                            FontSize="11.5"
                            Foreground="{DynamicResource TextSecondaryBrush}" />
                 <TextBlock Grid.Column="1"
-                           Text="Ctrl+Enter: Run  |  Ctrl+Space: Autocomplete  |  F2 / Double-click cell: Edit"
+                           Text="Ctrl+Enter: Run  |  Ctrl+O: Open SQLite  |  Ctrl+Space: Autocomplete  |  F2 / Double-click cell: Edit"
                            FontSize="11.5"
                            Foreground="{DynamicResource TextSecondaryBrush}" />
             </Grid>
         </Border>
+
+        <!-- Full-Window SQLite Drag & Drop Overlay -->
+        <Grid x:Name="FileDropOverlay"
+              Grid.Row="0"
+              Grid.RowSpan="3"
+              Background="#B80B101A"
+              IsVisible="False"
+              IsHitTestVisible="False">
+            <Border x:Name="FileDropCard"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource AccentBrush}"
+                    BorderThickness="2"
+                    CornerRadius="12"
+                    Padding="36,28"
+                    MaxWidth="440"
+                    BoxShadow="0 12 32 0 #66000000">
+                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                    <Viewbox Width="34" Height="34" Stretch="Uniform" HorizontalAlignment="Center">
+                        <Canvas Width="32" Height="32">
+                            <Path Fill="#0F80CC"
+                                  Data="F1 M23.192 3.242H5.623a2.147 2.147 0 0 0-2.141 2.141v19.376A2.147 2.147 0 0 0 5.623 26.9h11.572c-.132-5.758 1.835-16.932 5.997-23.658" />
+                            <Path Data="F1 M22.554 3.867H5.623a1.52 1.52 0 0 0-1.516 1.516v17.962a42 42 0 0 1 13.569-2.684 123.6 123.6 0 0 1 4.878-16.794">
+                                <Path.Fill>
+                                    <LinearGradientBrush StartPoint="13.31,4.31" EndPoint="13.31,22.31">
+                                        <GradientStop Offset="0" Color="#97D9F6" />
+                                        <GradientStop Offset="0.92" Color="#0F80CC" />
+                                        <GradientStop Offset="1" Color="#0F80CC" />
+                                    </LinearGradientBrush>
+                                </Path.Fill>
+                            </Path>
+                            <Path Fill="#003B57"
+                                  Data="F1 M27.29 2.608c-1.2-1.073-2.66-.642-4.1.634q-.32.286-.638.625A25.4 25.4 0 0 0 17.1 15a10 10 0 0 1 .634 1.822c.036.14.069.272.1.384.062.265.1.437.1.437s-.022-.083-.113-.346l-.059-.17-.038-.094c-.16-.373-.6-1.16-.8-1.5-.167.493-.315.954-.438 1.371a12 12 0 0 1 .908 2.8s-.03-.115-.171-.515a19 19 0 0 0-.9-1.708 4 4 0 0 0-.264 1.724 6 6 0 0 1 .493 1.383c.334 1.283.566 2.846.566 2.846l.02.263a26 26 0 0 0 .065 3.205 11.4 11.4 0 0 0 .584 3.1l.18-.1a13.9 13.9 0 0 1-.478-4.628 35.3 35.3 0 0 1 1.938-9.688c2.01-5.308 4.8-9.568 7.35-11.6-2.326 2.1-5.474 8.9-6.417 11.418a45.7 45.7 0 0 0-2.254 8A6.2 6.2 0 0 1 21.39 20s1.233-1.521 2.674-3.693a26 26 0 0 0-2.755.733c-.7.294-.889.394-.889.394a24 24 0 0 1 4.215-2.007c2.676-4.215 5.592-10.2 2.656-12.824" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock x:Name="FileDropTitleText"
+                               Text="Drop SQLite database to open"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock x:Name="FileDropSubtitleText"
+                               Text="Release to connect and inspect tables"
+                               FontSize="12.5"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

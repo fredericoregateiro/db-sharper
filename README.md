@@ -60,6 +60,7 @@
   - `Full` — executes statements without safety prompts.
 - **Credential Protection & SSL**: Supports SSL connections, optional per-session password prompts, and encrypted credential storage using Windows DPAPI (`CurrentUser`) on Windows and AES-GCM on macOS/Linux.
 - **Sample Demo Database**: Generate a populated SQLite e-commerce sample database (`categories`, `customers`, `products`, `orders`, `order_items`, and `v_order_summary`) in one click to test queries, joins, plans, and inline editing.
+- **Quick SQLite File Opening & Drag-and-Drop**: Open `.sqlite`, `.sqlite3`, `.db`, and `.db3` files directly via `Ctrl+O`, drag-and-drop onto the window, or from your OS File Explorer (with optional per-user Windows Explorer registration in Settings and single-instance window reuse).
 
 ### Backup, Restore & Copy
 - **Unified Transfer Workflows**: Run full or table-scoped **Backup**, **Restore**, and **Copy Database** operations between connections and servers.
@@ -83,6 +84,7 @@
 | `Ctrl+E` | Show query execution plan (`EXPLAIN`) |
 | `Ctrl+Shift+F` | Format SQL |
 | `F2` / `Enter` / Double-click | Edit cell in editable results grid |
+| `Ctrl+O` | Open SQLite database file |
 | `Ctrl+B` | Toggle sidebar |
 | `Ctrl+,` | Open / close Settings |
 | `Esc` | Close Settings or cancel inline tab rename |

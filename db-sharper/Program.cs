@@ -11,6 +11,12 @@ class Program
     private const long MaxSkiaGpuCacheBytes = 16L * 1024 * 1024;
     internal static SingleInstanceIpcService? InstanceIpc { get; private set; }
 
+    internal static void ReleaseSingleInstanceLock()
+    {
+        InstanceIpc?.Dispose();
+        InstanceIpc = null;
+    }
+
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.

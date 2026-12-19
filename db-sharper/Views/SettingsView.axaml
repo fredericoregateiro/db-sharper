@@ -105,6 +105,15 @@
                             Classes.active="{Binding IsConnectionsSelected}"
                             Content="{Binding ConnectionsNavLabel}"
                             Command="{Binding SelectConnectionsCommand}" />
+
+                    <Border Height="1"
+                            Background="{DynamicResource BorderSubtleBrush}"
+                            Margin="4,6" />
+
+                    <Button Classes="settings-nav-btn"
+                            Classes.active="{Binding IsUpdatesSelected}"
+                            Content="About &amp; Updates"
+                            Command="{Binding SelectUpdatesCommand}" />
                 </StackPanel>
             </Border>
 
@@ -1383,6 +1392,108 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                    </StackPanel>
+
+                    <!-- 7. ABOUT & UPDATES -->
+                    <StackPanel IsVisible="{Binding IsUpdatesSelected}" Spacing="16">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="About &amp; Updates"
+                                       FontSize="17"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="View application version information and check GitHub Releases for updates."
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+
+                        <Border Classes="settings-card">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <TextBlock Text="DbSharper"
+                                                   FontSize="16"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="9,2"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding CurrentAppVersionDisplay}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding CurrentPlatformLabel}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock Text="{Binding GitHubReleasesUrl}"
+                                               FontFamily="Cascadia Code, Consolas, monospace"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+
+                                <Button Grid.Column="1"
+                                        Classes="toolbar-btn"
+                                        Content="Open GitHub Releases"
+                                        VerticalAlignment="Center"
+                                        Command="{Binding OpenGitHubReleasesCommand}" />
+                            </Grid>
+                        </Border>
+
+                        <Border Classes="settings-card">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Software Updates"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                                <CheckBox IsChecked="{Binding CheckForUpdatesOnStartup, Mode=TwoWay}"
+                                          Content="Check for updates automatically on startup"
+                                          FontSize="12.5"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="toolbar-btn"
+                                            Content="Check for Updates"
+                                            Command="{Binding CheckForUpdatesCommand}"
+                                            IsEnabled="{Binding !IsCheckingForUpdates}" />
+                                    <Button Classes="primary-btn"
+                                            Content="{Binding AvailableUpdateLabel}"
+                                            Command="{Binding OpenUpdateDialogCommand}"
+                                            IsVisible="{Binding HasAvailableUpdate}" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding LastUpdateStatusMessage}"
+                                           IsVisible="{Binding HasLastUpdateStatus}"
+                                           TextWrapping="Wrap"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                <Border IsVisible="{Binding HasSkippedUpdateVersion}"
+                                        Background="{DynamicResource PanelHeaderBgBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="10,8">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding SkippedUpdateLabel}"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <Button Grid.Column="1"
+                                                Classes="toolbar-btn"
+                                                Padding="9,3"
+                                                FontSize="11.5"
+                                                Content="Clear"
+                                                Command="{Binding ClearSkippedUpdateCommand}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

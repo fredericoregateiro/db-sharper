@@ -257,6 +257,23 @@
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     </Style>
 
+    <Style Selector="Button.update-pill-btn">
+        <Setter Property="Padding" Value="9,0" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="13" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="#243B82F6" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.update-pill-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#383B82F6" />
+    </Style>
+
     <Style Selector="Button.chrome-primary-btn">
         <Setter Property="Padding" Value="9,0" />
         <Setter Property="Height" Value="26" />

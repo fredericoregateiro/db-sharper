@@ -1,0 +1,234 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DbSharper.ViewModels"
+        x:Class="DbSharper.Views.UpdateDialog"
+        x:DataType="vm:UpdateDialogViewModel"
+        Title="Update Available"
+        Icon="/Assets/app-icon.ico"
+        Width="620"
+        Height="590"
+        MinWidth="520"
+        MinHeight="470"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+
+    <Grid RowDefinitions="Auto,*,Auto" Margin="20" RowSpacing="14">
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Spacing="6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Grid.Column="0"
+                           Text="A new version of DbSharper is available"
+                           FontSize="17"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            VerticalAlignment="Center">
+                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="8,2">
+                        <TextBlock Text="{Binding CurrentVersionText}"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Border>
+                    <TextBlock Text="→"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <Border Background="{DynamicResource AccentBrush}"
+                            CornerRadius="10"
+                            Padding="9,2">
+                        <TextBlock Text="{Binding NewVersionText}"
+                                   FontSize="11.5"
+                                   FontWeight="Bold"
+                                   Foreground="White" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="{Binding ReleaseTitle}"
+                           FontSize="13"
+                           FontWeight="Medium"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="·"
+                           IsVisible="{Binding HasPublishedDate}"
+                           FontSize="12.5"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBlock Text="{Binding PublishedDateText}"
+                           IsVisible="{Binding HasPublishedDate}"
+                           FontSize="12.5"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Body -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
+                <!-- Installer Details Card -->
+                <Border Classes="settings-card" Padding="14">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="INSTALLER DETAILS"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                        <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="12">
+                            <TextBlock Grid.Row="0" Grid.Column="0"
+                                       Text="Platform"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Grid.Row="0" Grid.Column="1"
+                                       Text="{Binding PlatformLabel}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0"
+                                       Text="Installer File"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Grid.Row="1" Grid.Column="1"
+                                       Text="{Binding InstallerFileName}"
+                                       FontFamily="Cascadia Code, Consolas, monospace"
+                                       FontSize="12"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding InstallerFileName}"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0"
+                                       Text="Download Size"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Grid.Row="2" Grid.Column="1"
+                                       Text="{Binding InstallerSizeText}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Grid>
+
+                        <Border IsVisible="{Binding !HasCompatibleAsset}"
+                                Background="#3A2D12"
+                                BorderBrush="#D97706"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,8">
+                            <TextBlock Text="{Binding InstallerWarningText}"
+                                       TextWrapping="Wrap"
+                                       FontSize="12"
+                                       Foreground="#FCD34D" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Release Notes Card -->
+                <Border Classes="settings-card" Padding="14">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="RELEASE NOTES"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                        <TextBox Text="{Binding ReleaseNotes}"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="120"
+                                 MaxHeight="210"
+                                 FontSize="12.5"
+                                 Background="{DynamicResource EditorBgBrush}"
+                                 BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Download Progress Card -->
+                <Border Classes="settings-card"
+                        Padding="14"
+                        IsVisible="{Binding HasStartedDownload}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="DOWNLOAD PROGRESS"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                        <TextBlock Text="{Binding DownloadStatusText}"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                        <ProgressBar Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding DownloadProgressPercent}"
+                                     IsIndeterminate="{Binding IsDownloadIndeterminate}"
+                                     Height="8" />
+
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding DownloadSizeProgressText}"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding DownloadSpeedEtaText}"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Error Banner -->
+                <Border IsVisible="{Binding HasError}"
+                        Background="#451A1A"
+                        BorderBrush="#EF4444"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8">
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="#FCA5A5" />
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer Actions -->
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                <Button Classes="toolbar-btn"
+                        Content="Skip This Version"
+                        Command="{Binding SkipVersionCommand}"
+                        IsEnabled="{Binding CanSkipOrDefer}" />
+                <Button Classes="toolbar-btn"
+                        Content="View on GitHub"
+                        Command="{Binding OpenReleasePageCommand}" />
+                <Button Classes="toolbar-btn"
+                        Content="Show in Folder"
+                        Command="{Binding ShowDownloadedInstallerCommand}"
+                        IsVisible="{Binding CanRevealDownloadedFile}" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <Button Classes="toolbar-btn"
+                        Content="Cancel Download"
+                        Command="{Binding CancelDownloadCommand}"
+                        IsVisible="{Binding CanCancelDownload}" />
+                <Button Classes="toolbar-btn"
+                        Content="Later"
+                        Command="{Binding CloseCommand}"
+                        IsVisible="{Binding !CanCancelDownload}"
+                        IsEnabled="{Binding CanSkipOrDefer}" />
+                <Button Classes="primary-btn"
+                        Content="{Binding PrimaryActionText}"
+                        Command="{Binding DownloadAndInstallCommand}"
+                        IsEnabled="{Binding CanDownloadAndInstall}" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

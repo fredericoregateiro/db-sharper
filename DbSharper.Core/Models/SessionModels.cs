@@ -70,6 +70,8 @@ public sealed class AppSettings
     public string? ScriptsDirectory { get; set; }
     public string? DefaultBackupDirectory { get; set; }
     public bool UseLowMemoryRenderer { get; set; }
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
+    public string? SkippedUpdateVersion { get; set; }
     public CliToolsConfig CliTools { get; set; } = new();
 
     public AppSettings Normalize()
@@ -106,6 +108,10 @@ public sealed class AppSettings
         DefaultBackupDirectory = string.IsNullOrWhiteSpace(DefaultBackupDirectory)
             ? null
             : DefaultBackupDirectory.Trim();
+
+        SkippedUpdateVersion = string.IsNullOrWhiteSpace(SkippedUpdateVersion)
+            ? null
+            : SkippedUpdateVersion.Trim();
 
         CliTools = (CliTools ?? new CliToolsConfig()).Normalize();
 

@@ -42,7 +42,7 @@
     </Window.Styles>
 
     <Grid x:Name="WindowRootGrid"
-          RowDefinitions="40,*,Auto"
+          RowDefinitions="40,Auto,*,Auto"
           Background="Transparent"
           DragDrop.AllowDrop="True">
         <!-- Integrated Top Application Toolbar / Title Bar -->
@@ -523,7 +523,27 @@
                             VerticalAlignment="Center"
                             Margin="0,0,6,0"
                             chrome:WindowDecorationProperties.ElementRole="User">
-                    
+
+                    <Button Classes="update-pill-btn"
+                            IsVisible="{Binding HasAvailableUpdate}"
+                            Command="{Binding OpenUpdateDialogCommand}"
+                            ToolTip.Tip="{Binding UpdateBannerText}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Path Width="11"
+                                  Height="11"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource AccentBrush}"
+                                  StrokeThickness="1.8"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  Data="M6,10 V2 M2.5,5.5 L6,2 L9.5,5.5" />
+                            <TextBlock Text="{Binding UpdateBadgeLabel}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
                     <Button Classes="chrome-action-btn"
                             Classes.active="{Binding ShowHistoryDrawer}"
                             Content="History"
@@ -611,8 +631,54 @@
             </Grid>
         </Border>
 
+        <!-- Update Notification Banner -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding ShowUpdateBanner}"
+                Background="{DynamicResource SurfaceBgBrush}"
+                BorderBrush="{DynamicResource AccentBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="14,7">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Path Grid.Column="0"
+                      Width="14"
+                      Height="14"
+                      Stretch="Uniform"
+                      Stroke="{DynamicResource AccentBrush}"
+                      StrokeThickness="1.8"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round"
+                      VerticalAlignment="Center"
+                      Data="M7,12 V2 M3,6 L7,2 L11,6" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding UpdateBannerText}"
+                           FontSize="12.5"
+                           FontWeight="Medium"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="primary-btn"
+                            Padding="10,4"
+                            FontSize="12"
+                            Content="View &amp; Update"
+                            Command="{Binding OpenUpdateDialogCommand}" />
+                    <Button Classes="toolbar-btn"
+                            Padding="9,4"
+                            FontSize="12"
+                            Content="Skip"
+                            Command="{Binding SkipAvailableUpdateCommand}" />
+                    <Button Classes="quick-icon-btn"
+                            Width="24"
+                            Height="24"
+                            Content="×"
+                            FontSize="14"
+                            Command="{Binding DismissUpdateBannerCommand}"
+                            ToolTip.Tip="Dismiss notification" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- Main Body -->
-        <Grid x:Name="MainBodyGrid" Grid.Row="1" ColumnDefinitions="280,4,*,Auto" IsVisible="{Binding !IsSettingsOpen}">
+        <Grid x:Name="MainBodyGrid" Grid.Row="2" ColumnDefinitions="280,4,*,Auto" IsVisible="{Binding !IsSettingsOpen}">
             <!-- Left Sidebar: Connections + Schema Explorer -->
             <Border x:Name="LeftSidebarBorder"
                     Grid.Column="0"
@@ -1234,11 +1300,11 @@
 
         <!-- Settings Page Overlay -->
         <ContentControl x:Name="SettingsHost"
-                        Grid.Row="1"
+                        Grid.Row="2"
                         IsVisible="{Binding IsSettingsOpen}" />
 
         <!-- Bottom Status Bar -->
-        <Border Grid.Row="2"
+        <Border Grid.Row="3"
                 Background="{DynamicResource PanelHeaderBgBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
@@ -1258,7 +1324,7 @@
         <!-- Full-Window SQLite Drag & Drop Overlay -->
         <Grid x:Name="FileDropOverlay"
               Grid.Row="0"
-              Grid.RowSpan="3"
+              Grid.RowSpan="4"
               Background="#B80B101A"
               IsVisible="False"
               IsHitTestVisible="False">

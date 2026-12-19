@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -253,6 +254,22 @@ public partial class MainWindow : Window
             await dlg.ShowDialog(this);
         };
 
+        vm.ShowUpdateDialogAsync = async dialogVm =>
+        {
+            var dlg = new UpdateDialog { DataContext = dialogVm };
+            await dlg.ShowDialog(this);
+        };
+
+        vm.ShutdownForUpdate = () =>
+        {
+            vm.SaveSession();
+            Program.ReleaseSingleInstanceLock();
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                desktop.Shutdown(0);
+            else
+                Close();
+        };
+
         vm.OpenPathInExplorer = (path, selectFile) =>
         {
             try
@@ -424,7 +441,10 @@ public partial class MainWindow : Window
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
         if (DataContext is MainWindowViewModel vm)
+        {
             await vm.InitializeStartupConnectionAsync();
+            _ = vm.CheckForUpdatesOnStartupAsync();
+        }
     }
 
     public void BringToFront()

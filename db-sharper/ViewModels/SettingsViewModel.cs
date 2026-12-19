@@ -9,6 +9,7 @@ using DbSharper.Core.Export;
 using DbSharper.Core.Models;
 using DbSharper.Core.Platform;
 using DbSharper.Core.Transfer;
+using DbSharper.Core.Updates;
 using DbSharper.Theming;
 
 namespace DbSharper.ViewModels;
@@ -22,7 +23,8 @@ public enum SettingsCategory
     CsvExport,
     Scripts,
     BackupTools,
-    Connections
+    Connections,
+    Updates
 }
 
 public partial class CliToolEntryViewModel : ObservableObject
@@ -235,6 +237,33 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public bool IsScriptsSelected => SelectedCategory == SettingsCategory.Scripts;
     public bool IsBackupToolsSelected => SelectedCategory == SettingsCategory.BackupTools;
     public bool IsConnectionsSelected => SelectedCategory == SettingsCategory.Connections;
+    public bool IsUpdatesSelected => SelectedCategory == SettingsCategory.Updates;
+
+    public string CurrentAppVersionDisplay => _main.CurrentAppVersionDisplay;
+    public string CurrentPlatformLabel => _main.CurrentPlatformLabel;
+    public string GitHubReleasesUrl => _main.GitHubReleasesUrl;
+
+    public bool CheckForUpdatesOnStartup
+    {
+        get => _main.CheckForUpdatesOnStartup;
+        set
+        {
+            if (_main.CheckForUpdatesOnStartup != value)
+                _main.CheckForUpdatesOnStartup = value;
+        }
+    }
+
+    public bool IsCheckingForUpdates => _main.IsCheckingForUpdates;
+    public bool HasAvailableUpdate => _main.HasAvailableUpdate;
+    public string AvailableUpdateLabel => _main.AvailableUpdate?.LatestRelease is { } rel
+        ? $"View & Update ({rel.Version.ToDisplayString()})"
+        : "View & Update";
+    public string LastUpdateStatusMessage => _main.LastUpdateStatusMessage;
+    public bool HasLastUpdateStatus => _main.HasLastUpdateStatus;
+    public bool IsUpdateStatusError => _main.IsUpdateStatusError;
+    public string? SkippedUpdateVersion => _main.SkippedUpdateVersion;
+    public bool HasSkippedUpdateVersion => _main.HasSkippedUpdateVersion;
+    public string SkippedUpdateLabel => $"Skipped version: {SkippedUpdateVersion}";
 
     public string EffectiveBackupDirectory => _main.EffectiveBackupDirectory;
     public bool IsCustomBackupDirectory => _main.IsCustomBackupDirectory;
@@ -514,6 +543,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsScriptsSelected));
         OnPropertyChanged(nameof(IsBackupToolsSelected));
         OnPropertyChanged(nameof(IsConnectionsSelected));
+        OnPropertyChanged(nameof(IsUpdatesSelected));
 
         if (value is SettingsCategory.Editor or SettingsCategory.JsonEditor or SettingsCategory.ResultsGrid)
             EnsureSystemFontsLoaded();
@@ -606,6 +636,21 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void SelectConnections() => SelectedCategory = SettingsCategory.Connections;
+
+    [RelayCommand]
+    private void SelectUpdates() => SelectedCategory = SettingsCategory.Updates;
+
+    [RelayCommand]
+    private Task CheckForUpdatesAsync() => _main.CheckForUpdatesManuallyAsync();
+
+    [RelayCommand]
+    private Task OpenUpdateDialogAsync() => _main.OpenUpdateDialogAsync();
+
+    [RelayCommand]
+    private void ClearSkippedUpdate() => _main.ClearSkippedUpdateVersion();
+
+    [RelayCommand]
+    private void OpenGitHubReleases() => UpdateInstallerLauncher.OpenUrlInBrowser(_main.GitHubReleasesUrl);
 
     [RelayCommand]
     private Task RedetectCliToolsAsync() => RefreshCliToolStatusesAsync();
@@ -931,6 +976,28 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(EffectiveBackupDirectory));
                 OnPropertyChanged(nameof(IsCustomBackupDirectory));
                 OnPropertyChanged(nameof(BackupDirectoryBadge));
+                break;
+            case nameof(MainWindowViewModel.CheckForUpdatesOnStartup):
+                OnPropertyChanged(nameof(CheckForUpdatesOnStartup));
+                break;
+            case nameof(MainWindowViewModel.IsCheckingForUpdates):
+                OnPropertyChanged(nameof(IsCheckingForUpdates));
+                break;
+            case nameof(MainWindowViewModel.AvailableUpdate):
+                OnPropertyChanged(nameof(HasAvailableUpdate));
+                OnPropertyChanged(nameof(AvailableUpdateLabel));
+                break;
+            case nameof(MainWindowViewModel.LastUpdateStatusMessage):
+                OnPropertyChanged(nameof(LastUpdateStatusMessage));
+                OnPropertyChanged(nameof(HasLastUpdateStatus));
+                break;
+            case nameof(MainWindowViewModel.IsUpdateStatusError):
+                OnPropertyChanged(nameof(IsUpdateStatusError));
+                break;
+            case nameof(MainWindowViewModel.SkippedUpdateVersion):
+                OnPropertyChanged(nameof(SkippedUpdateVersion));
+                OnPropertyChanged(nameof(HasSkippedUpdateVersion));
+                OnPropertyChanged(nameof(SkippedUpdateLabel));
                 break;
         }
     }

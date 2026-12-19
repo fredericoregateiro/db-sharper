@@ -10,6 +10,7 @@ using DbSharper.Core.Providers;
 using DbSharper.Core.Sql;
 using DbSharper.Core.Storage;
 using DbSharper.Core.Transfer;
+using DbSharper.Core.Updates;
 using DbSharper.Theming;
 
 namespace DbSharper.ViewModels;
@@ -20,6 +21,8 @@ public partial class MainWindowViewModel : ObservableObject
 {
     private readonly AppStorageService _storage;
     private readonly ScriptFileStore _scriptStore = new();
+    private readonly GitHubUpdateService _updateService = new();
+    private readonly AppVersion _currentAppVersion = AppVersionHelper.GetCurrentVersion();
     private readonly Dictionary<string, string> _lastDatabasesByConnection = new(StringComparer.OrdinalIgnoreCase);
     private WorkspaceSession _workspaceSession = new();
     private DatabaseScopeKey _activeWorkspaceScope = DatabaseScopeKey.Disconnected;
@@ -129,6 +132,44 @@ public partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool UseLowMemoryRenderer { get; set; }
+
+    [ObservableProperty]
+    public partial bool CheckForUpdatesOnStartup { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string? SkippedUpdateVersion { get; set; }
+
+    [ObservableProperty]
+    public partial UpdateCheckResult? AvailableUpdate { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCheckingForUpdates { get; set; }
+
+    [ObservableProperty]
+    public partial string LastUpdateStatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsUpdateStatusError { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsUpdateBannerDismissed { get; set; }
+
+    public AppVersion CurrentAppVersion => _currentAppVersion;
+    public string CurrentAppVersionDisplay => _currentAppVersion.ToDisplayString();
+    public string CurrentPlatformLabel => ReleaseAssetSelector.GetPlatformLabel(
+        ReleaseAssetSelector.GetCurrentPlatform(),
+        ReleaseAssetSelector.GetCurrentArchitecture());
+    public string GitHubReleasesUrl => GitHubUpdateService.ReleasesPageUrl;
+    public bool HasAvailableUpdate => AvailableUpdate?.IsUpdateAvailable == true;
+    public bool ShowUpdateBanner => HasAvailableUpdate && !IsUpdateBannerDismissed;
+    public bool HasSkippedUpdateVersion => !string.IsNullOrWhiteSpace(SkippedUpdateVersion);
+    public bool HasLastUpdateStatus => !string.IsNullOrWhiteSpace(LastUpdateStatusMessage);
+    public string UpdateBadgeLabel => AvailableUpdate?.LatestRelease is { } rel
+        ? $"Update {rel.Version.ToDisplayString()}"
+        : string.Empty;
+    public string UpdateBannerText => AvailableUpdate?.LatestRelease is { } rel
+        ? $"DbSharper {rel.Version.ToDisplayString()} is available (current: {CurrentAppVersionDisplay})."
+        : string.Empty;
 
     public CliToolsConfig CliTools { get; private set; } = new();
 
@@ -352,6 +393,8 @@ public partial class MainWindowViewModel : ObservableObject
     public Func<RestoreBackupDialogViewModel, Task<bool>>? ShowRestoreDialogAsync { get; set; }
     public Func<CopyDatabaseDialogViewModel, Task<bool>>? ShowCopyDatabaseDialogAsync { get; set; }
     public Func<DatabaseMaintenanceDialogViewModel, Task>? ShowMaintenanceDialogAsync { get; set; }
+    public Func<UpdateDialogViewModel, Task>? ShowUpdateDialogAsync { get; set; }
+    public Action? ShutdownForUpdate { get; set; }
     public Action<string, bool>? OpenPathInExplorer { get; set; }
 
     public MainWindowViewModel() : this(new AppStorageService())
@@ -400,6 +443,8 @@ public partial class MainWindowViewModel : ObservableObject
             ScriptsDirectory = settings.ScriptsDirectory;
             DefaultBackupDirectory = settings.DefaultBackupDirectory;
             UseLowMemoryRenderer = settings.UseLowMemoryRenderer;
+            CheckForUpdatesOnStartup = settings.CheckForUpdatesOnStartup;
+            SkippedUpdateVersion = settings.SkippedUpdateVersion;
             CliTools = settings.CliTools.Clone();
             ThemeManager.ApplyTheme(SelectedThemeName);
 
@@ -487,6 +532,8 @@ public partial class MainWindowViewModel : ObservableObject
         settings.ScriptsDirectory = ScriptsDirectory;
         settings.DefaultBackupDirectory = DefaultBackupDirectory;
         settings.UseLowMemoryRenderer = UseLowMemoryRenderer;
+        settings.CheckForUpdatesOnStartup = CheckForUpdatesOnStartup;
+        settings.SkippedUpdateVersion = SkippedUpdateVersion;
         settings.CliTools = CliTools.Clone();
         settings.Normalize();
         _storage.SaveSettings(settings);
@@ -515,6 +562,176 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (!_isLoadingState)
             PersistSettings();
+    }
+
+    partial void OnCheckForUpdatesOnStartupChanged(bool value)
+    {
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnSkippedUpdateVersionChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasSkippedUpdateVersion));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnAvailableUpdateChanged(UpdateCheckResult? value)
+    {
+        OnPropertyChanged(nameof(HasAvailableUpdate));
+        OnPropertyChanged(nameof(ShowUpdateBanner));
+        OnPropertyChanged(nameof(UpdateBadgeLabel));
+        OnPropertyChanged(nameof(UpdateBannerText));
+    }
+
+    partial void OnIsUpdateBannerDismissedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowUpdateBanner));
+    }
+
+    partial void OnLastUpdateStatusMessageChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasLastUpdateStatus));
+    }
+
+    public async Task CheckForUpdatesOnStartupAsync()
+    {
+        if (!CheckForUpdatesOnStartup)
+            return;
+
+        try
+        {
+            await Task.Delay(2000);
+            var result = await _updateService.CheckForUpdatesAsync(_currentAppVersion);
+            if (!result.IsUpdateAvailable || result.LatestRelease is null)
+                return;
+
+            if (IsVersionSkipped(result.LatestRelease.TagName, result.LatestRelease.Version))
+                return;
+
+            AvailableUpdate = result;
+            IsUpdateBannerDismissed = false;
+            IsUpdateStatusError = false;
+            LastUpdateStatusMessage = $"Update available: {result.LatestRelease.Version.ToDisplayString()}";
+        }
+        catch
+        {
+            // Ignore errors during silent background startup check.
+        }
+    }
+
+    [RelayCommand]
+    public async Task CheckForUpdatesManuallyAsync()
+    {
+        if (IsCheckingForUpdates)
+            return;
+
+        IsCheckingForUpdates = true;
+        IsUpdateStatusError = false;
+        LastUpdateStatusMessage = "Checking GitHub releases...";
+
+        try
+        {
+            var result = await _updateService.CheckForUpdatesAsync(_currentAppVersion);
+            switch (result.Status)
+            {
+                case UpdateCheckStatus.UpdateAvailable when result.LatestRelease is not null:
+                    AvailableUpdate = result;
+                    IsUpdateBannerDismissed = false;
+                    IsUpdateStatusError = false;
+                    LastUpdateStatusMessage = $"Update available: {result.LatestRelease.Version.ToDisplayString()}";
+                    break;
+
+                case UpdateCheckStatus.UpToDate:
+                    AvailableUpdate = null;
+                    IsUpdateStatusError = false;
+                    LastUpdateStatusMessage = $"You're up to date ({CurrentAppVersionDisplay}).";
+                    break;
+
+                case UpdateCheckStatus.NoReleasesFound:
+                    AvailableUpdate = null;
+                    IsUpdateStatusError = false;
+                    LastUpdateStatusMessage = result.ErrorMessage ?? "No published releases were found on GitHub.";
+                    break;
+
+                default:
+                    IsUpdateStatusError = true;
+                    LastUpdateStatusMessage = result.ErrorMessage ?? "Could not check for updates.";
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            IsUpdateStatusError = true;
+            LastUpdateStatusMessage = $"Could not check for updates: {ex.Message}";
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task OpenUpdateDialogAsync()
+    {
+        if (AvailableUpdate is not { IsUpdateAvailable: true } update || ShowUpdateDialogAsync is null)
+            return;
+
+        using var dialogVm = new UpdateDialogViewModel(
+            update,
+            _updateService,
+            onSkipVersion: SkipUpdateVersion,
+            onRevealInFolder: path => OpenPathInExplorer?.Invoke(path, true),
+            onShutdownForUpdate: ShutdownForUpdate);
+
+        await ShowUpdateDialogAsync(dialogVm);
+    }
+
+    [RelayCommand]
+    private void DismissUpdateBanner() => IsUpdateBannerDismissed = true;
+
+    [RelayCommand]
+    private void SkipAvailableUpdate()
+    {
+        if (AvailableUpdate?.LatestRelease is { } release)
+            SkipUpdateVersion(release.TagName);
+    }
+
+    public void SkipUpdateVersion(string versionTag)
+    {
+        if (string.IsNullOrWhiteSpace(versionTag))
+            return;
+
+        var trimmed = versionTag.Trim();
+        SkippedUpdateVersion = trimmed;
+        AvailableUpdate = null;
+        IsUpdateBannerDismissed = true;
+        IsUpdateStatusError = false;
+        LastUpdateStatusMessage = $"Skipped {trimmed}.";
+    }
+
+    [RelayCommand]
+    public void ClearSkippedUpdateVersion()
+    {
+        SkippedUpdateVersion = null;
+        IsUpdateStatusError = false;
+        LastUpdateStatusMessage = string.Empty;
+    }
+
+    private bool IsVersionSkipped(string tagName, AppVersion releaseVersion)
+    {
+        if (string.IsNullOrWhiteSpace(SkippedUpdateVersion))
+            return false;
+
+        var skipped = SkippedUpdateVersion.Trim();
+        if (string.Equals(skipped, tagName, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (AppVersion.TryParse(skipped, out var skippedVersion))
+            return skippedVersion == releaseVersion;
+
+        return false;
     }
 
     partial void OnShowHistoryDrawerChanged(bool value)

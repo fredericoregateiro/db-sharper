@@ -1,0 +1,125 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+        x:Class="DbSharper.Views.CellEditorDialog"
+        Title="Cell Editor"
+        Icon="/Assets/app-icon.ico"
+        Width="840"
+        Height="580"
+        MinWidth="520"
+        MinHeight="360"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16" RowSpacing="10">
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock x:Name="TitleText"
+                       Text="Cell Editor"
+                       FontSize="15.5"
+                       FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="SubtitleText"
+                       Text="Editable cell"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Toolbar -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource PanelHeaderBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8,6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="Syntax:"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <ComboBox x:Name="SyntaxComboBox"
+                              Width="140"
+                              MinHeight="26"
+                              Height="26"
+                              FontSize="12"
+                              Padding="8,0,6,0"
+                              VerticalContentAlignment="Center"
+                              SelectionChanged="OnSyntaxSelectionChanged">
+                        <ComboBoxItem Content="Plain Text" Tag="PlainText" />
+                        <ComboBoxItem Content="JSON" Tag="Json" />
+                        <ComboBoxItem Content="XML" Tag="Xml" />
+                        <ComboBoxItem Content="YAML" Tag="Yaml" />
+                        <ComboBoxItem Content="Markdown" Tag="Markdown" />
+                    </ComboBox>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button x:Name="WordWrapButton"
+                            Classes="toolbar-btn active"
+                            Content="Word Wrap"
+                            Padding="9,4"
+                            FontSize="12"
+                            Click="OnWordWrapClick" />
+                    <Button x:Name="FormatButton"
+                            Classes="toolbar-btn"
+                            Content="Format"
+                            Padding="9,4"
+                            FontSize="12"
+                            ToolTip.Tip="Pretty-print JSON or XML content"
+                            Click="OnFormatClick" />
+                    <Button x:Name="CopyButton"
+                            Classes="toolbar-btn"
+                            Content="Copy"
+                            Padding="9,4"
+                            FontSize="12"
+                            Click="OnCopyClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Editor -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource EditorBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                ClipToBounds="True">
+            <ae:TextEditor x:Name="Editor"
+                           ShowLineNumbers="True"
+                           WordWrap="True"
+                           Padding="8,6"
+                           Background="Transparent"
+                           Foreground="{DynamicResource EditorFgBrush}"
+                           HorizontalScrollBarVisibility="Auto"
+                           VerticalScrollBarVisibility="Auto" />
+        </Border>
+
+        <!-- Footer -->
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button x:Name="SetNullButton"
+                        Classes="toolbar-btn"
+                        Content="Set NULL"
+                        Click="OnSetNullClick" />
+                <TextBlock x:Name="StatusText"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="CancelButton"
+                        Classes="toolbar-btn"
+                        Content="Cancel"
+                        Click="OnCancelClick" />
+                <Button x:Name="ApplyButton"
+                        Classes="primary-btn"
+                        Content="Apply"
+                        ToolTip.Tip="Apply changes (Ctrl+Enter)"
+                        Click="OnApplyClick" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

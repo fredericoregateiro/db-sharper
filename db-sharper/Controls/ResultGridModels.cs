@@ -31,3 +31,13 @@ public sealed record ColumnSortRequestedEventArgs(
     int ColumnIndex,
     string? ColumnName,
     bool Descending);
+
+public sealed record CellViewerRequestedEventArgs(
+    ResultRowItem Row,
+    int ColumnIndex,
+    string ColumnName,
+    string ColumnDataType,
+    object? EffectiveValue,
+    bool IsNull,
+    string? DraftText,
+    bool IsEditable);

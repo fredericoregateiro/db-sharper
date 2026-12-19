@@ -10,7 +10,7 @@
             "property": "AssemblyName"
         },
         "ApplicationName": "DbSharper",
-        "Version": "1.0.4",
+        "Version": "1.0.6",
         "Icon": "Assets/app-icon.png",
         "Company": "SolRIA Ideal Software Solutions LDA",
         "FileTypes": [

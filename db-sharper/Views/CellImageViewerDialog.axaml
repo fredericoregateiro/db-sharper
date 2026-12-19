@@ -1,0 +1,141 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DbSharper.Views.CellImageViewerDialog"
+        Title="Image Viewer"
+        Icon="/Assets/app-icon.ico"
+        Width="840"
+        Height="620"
+        MinWidth="500"
+        MinHeight="380"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16" RowSpacing="10">
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock x:Name="TitleText"
+                       Text="Image Viewer"
+                       FontSize="15.5"
+                       FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="MetaText"
+                       Text=""
+                       FontSize="12"
+                       Foreground="{DynamicResource TextSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Toolbar -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource PanelHeaderBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8,6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button x:Name="FitButton"
+                            Classes="toolbar-btn active"
+                            Content="Fit"
+                            Padding="9,4"
+                            FontSize="12"
+                            Click="OnFitClick" />
+                    <Button x:Name="ActualSizeButton"
+                            Classes="toolbar-btn"
+                            Content="100%"
+                            Padding="9,4"
+                            FontSize="12"
+                            Click="OnActualSizeClick" />
+                    <Button x:Name="ZoomOutButton"
+                            Classes="toolbar-btn"
+                            Content="-"
+                            MinWidth="30"
+                            Padding="8,4"
+                            FontSize="12"
+                            ToolTip.Tip="Zoom out"
+                            Click="OnZoomOutClick" />
+                    <Button x:Name="ZoomInButton"
+                            Classes="toolbar-btn"
+                            Content="+"
+                            MinWidth="30"
+                            Padding="8,4"
+                            FontSize="12"
+                            ToolTip.Tip="Zoom in"
+                            Click="OnZoomInClick" />
+                    <TextBlock x:Name="ZoomLabel"
+                               Text="Fit"
+                               FontSize="12"
+                               Margin="4,0,0,0"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="OpenAsTextButton"
+                            Classes="toolbar-btn"
+                            Content="Open as Text"
+                            Padding="10,4"
+                            FontSize="12"
+                            Click="OnOpenAsTextClick" />
+                    <Button x:Name="SaveImageButton"
+                            Classes="primary-btn"
+                            Content="Save Image..."
+                            Padding="12,4"
+                            FontSize="12"
+                            Click="OnSaveImageClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Image Preview Area -->
+        <Border Grid.Row="2"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                ClipToBounds="True">
+            <Grid>
+                <ScrollViewer x:Name="ImageScrollViewer"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Disabled">
+                    <Grid Margin="12">
+                        <Image x:Name="PreviewImage"
+                               Stretch="Uniform"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                    </Grid>
+                </ScrollViewer>
+
+                <StackPanel x:Name="DecodeErrorPanel"
+                            IsVisible="False"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="6"
+                            Margin="24">
+                    <TextBlock Text="Unable to preview this image."
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock x:Name="DecodeErrorDetail"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               MaxWidth="420" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Footer -->
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock x:Name="StatusText"
+                       Grid.Column="0"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="1"
+                    Classes="toolbar-btn"
+                    Content="Close"
+                    Click="OnCloseClick" />
+        </Grid>
+    </Grid>
+</Window>

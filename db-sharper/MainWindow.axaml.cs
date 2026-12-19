@@ -11,9 +11,11 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DbSharper.Controls;
+using DbSharper.Core.Export;
 using DbSharper.Core.Maintenance;
 using DbSharper.Core.Models;
 using DbSharper.Core.Providers;
+using DbSharper.Core.Sql;
 using DbSharper.Theming;
 using DbSharper.ViewModels;
 using DbSharper.Views;
@@ -53,6 +55,8 @@ public partial class MainWindow : Window
             if (DataContext is MainWindowViewModel vm && vm.ActiveTab is { } tab)
                 await tab.SortBrowseOrResultAsync(args.ColumnIndex, args.ColumnName, args.Descending);
         };
+
+        ResultGrid.CellViewerRequested += async (_, args) => await OpenCellViewerAsync(args);
 
         ConnectionsList.AddHandler(PointerPressedEvent, OnConnectionsListPointerPressed, RoutingStrategies.Tunnel);
         SchemaTreeView.AddHandler(PointerPressedEvent, OnSchemaTreePointerPressed, RoutingStrategies.Tunnel);
@@ -428,6 +432,51 @@ public partial class MainWindow : Window
             MainBodyGrid.ColumnDefinitions[0].Width = new GridLength(0);
             MainBodyGrid.ColumnDefinitions[1].Width = new GridLength(0);
         }
+    }
+
+    private async Task OpenCellViewerAsync(CellViewerRequestedEventArgs args)
+    {
+        var vm = DataContext as MainWindowViewModel;
+
+        if (args.DraftText is null && CellContentInspector.TryDetectImage(args.EffectiveValue, out var image) && image is not null)
+        {
+            var imgDialog = new CellImageViewerDialog();
+            imgDialog.Configure(args.ColumnName, args.Row.DisplayRowIndex + 1, image);
+            var action = await imgDialog.ShowDialog<CellImageViewerAction>(this);
+            if (action != CellImageViewerAction.OpenAsText)
+            {
+                ResultGrid.FocusGrid();
+                return;
+            }
+        }
+
+        bool isBinary = args.EffectiveValue is byte[];
+        bool canEditInTextEditor = args.IsEditable && !isBinary;
+        string initialText = args.DraftText ?? (args.IsNull ? string.Empty : DataExporter.FormatCellDisplay(args.EffectiveValue));
+        var syntaxMode = CellContentInspector.DetectSyntaxMode(initialText, args.ColumnDataType);
+        var fontFamily = vm?.EditorFontFamily ?? FontHelper.BuildFontFamily(AppSettings.DefaultEditorFontFamily, FontHelper.EditorFallbackStack);
+        var fontSize = vm?.EditorFontSize ?? AppSettings.DefaultEditorFontSize;
+
+        var editorDialog = new CellEditorDialog();
+        editorDialog.Configure(
+            args.ColumnName,
+            args.ColumnDataType,
+            args.Row.DisplayRowIndex + 1,
+            initialText,
+            args.IsNull && args.DraftText is null,
+            canEditInTextEditor,
+            syntaxMode,
+            fontFamily,
+            fontSize);
+
+        var result = await editorDialog.ShowDialog<CellEditorDialogResult?>(this);
+        if (result is { Applied: true } && canEditInTextEditor)
+        {
+            vm?.ActiveTab?.HandleCellEdit(new CellEditCommittedEventArgs(args.Row, args.ColumnIndex, result.Text, result.SetNull));
+            ResultGrid.RedrawRows();
+        }
+
+        ResultGrid.FocusGrid();
     }
 
     private void SyncResultGridStaging(QueryTabViewModel? tab)

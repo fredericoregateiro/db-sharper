@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -140,6 +141,9 @@ public partial class VirtualizedResultGrid : UserControl
     private int _editingColIndex = -1;
     private bool _isBeginningEdit;
     private bool _editorFocused;
+    private bool _isOpeningCellViewer;
+    private bool _isInlineValueReadOnlyPreview;
+    private string? _inlineOriginalText;
     private ScrollViewer? _verticalScrollViewer;
     private bool _isThemeSubscribed;
 
@@ -162,6 +166,7 @@ public partial class VirtualizedResultGrid : UserControl
     public event EventHandler<CellEditCommittedEventArgs>? CellEditCommitted;
     public event EventHandler<ResultRowItem>? ToggleDeleteRowRequested;
     public event EventHandler<ColumnSortRequestedEventArgs>? ColumnSortRequested;
+    public event EventHandler<CellViewerRequestedEventArgs>? CellViewerRequested;
 
     public VirtualizedResultGrid()
     {
@@ -175,10 +180,11 @@ public partial class VirtualizedResultGrid : UserControl
         InlineEditorTextBox.GotFocus += (_, _) => _editorFocused = true;
         InlineEditorTextBox.LostFocus += (_, _) =>
         {
-            if (!_isBeginningEdit && _editorFocused && InlineEditorHost.IsVisible)
+            if (!_isBeginningEdit && !_isOpeningCellViewer && _editorFocused && InlineEditorHost.IsVisible && !InlineExpandButton.IsPointerOver)
                 CommitInlineEdit(advanceToNextRow: false);
         };
-        KeyDown += OnGridKeyDown;
+        InlineExpandButton.Click += OnInlineExpandButtonClick;
+        RowsListBox.AddHandler(KeyDownEvent, OnRowsListBoxKeyDown, RoutingStrategies.Tunnel);
         HorizontalScroller.ScrollChanged += (_, e) =>
         {
             if (InlineEditorHost.IsVisible && !_isBeginningEdit)
@@ -345,7 +351,6 @@ public partial class VirtualizedResultGrid : UserControl
         InlineEditorTextBox.FontFamily = family;
         InlineEditorTextBox.FontSize = size;
         InlineEditorHost.Height = EffectiveRowHeight;
-        InlineEditorTextBox.Height = EffectiveRowHeight;
         HeaderBorder.Height = EffectiveHeaderHeight;
 
         if (!refreshLayout)
@@ -859,10 +864,13 @@ public partial class VirtualizedResultGrid : UserControl
         if (viewportWidth <= 0)
             return;
 
-        double colStart = EffectiveRowNumberColumnWidth;
+        double colStart = colIndex == 0 ? 0 : EffectiveRowNumberColumnWidth;
+        double colLeftWithRowNum = EffectiveRowNumberColumnWidth;
         for (int i = 0; i < colIndex; i++)
-            colStart += Columns[i].Width;
-        double colEnd = colStart + Columns[colIndex].Width;
+            colLeftWithRowNum += Columns[i].Width;
+        if (colIndex > 0)
+            colStart = colLeftWithRowNum;
+        double colEnd = colLeftWithRowNum + Columns[colIndex].Width;
 
         var offset = HorizontalScroller.Offset;
         if (colStart < offset.X)
@@ -920,18 +928,45 @@ public partial class VirtualizedResultGrid : UserControl
 
         double cellWidth = Columns[colIndex].Width;
         var currentVal = GetEffectiveValue(row, colIndex, out bool isNull);
+        bool isImage = CellContentInspector.TryDetectImage(currentVal, out _);
 
         _editingRow = row;
         _editingColIndex = colIndex;
         _isBeginningEdit = true;
         _editorFocused = false;
+        _isOpeningCellViewer = false;
 
-        InlineEditorHost.Margin = new Thickness(origin.Value.X + x, origin.Value.Y, 0, 0);
-        InlineEditorHost.Width = cellWidth;
+        InlineExpandEditorIcon.IsVisible = !isImage;
+        InlineExpandImageIcon.IsVisible = isImage;
+        ToolTip.SetTip(
+            InlineExpandButton,
+            isImage ? "Open Image Viewer (Ctrl+Shift+E)" : "Open in Cell Editor (Ctrl+Shift+E)");
+
+        if (currentVal is byte[] bytes && (isImage || bytes.Length > 16384))
+        {
+            _isInlineValueReadOnlyPreview = true;
+            _inlineOriginalText = null;
+            InlineEditorTextBox.IsReadOnly = true;
+            InlineEditorTextBox.Text = CellContentInspector.FormatGridCellPreview(currentVal, 200);
+        }
+        else
+        {
+            _isInlineValueReadOnlyPreview = false;
+            InlineEditorTextBox.IsReadOnly = false;
+            var fullText = isNull ? string.Empty : DataExporter.FormatCellDisplay(currentVal);
+            _inlineOriginalText = fullText;
+            InlineEditorTextBox.Text = fullText;
+        }
+
+        double left = origin.Value.X + x;
+        double editorWidth = Math.Max(cellWidth, 96);
+        if (Bounds.Width > 0 && left + editorWidth > Bounds.Width)
+            editorWidth = Math.Max(48, Bounds.Width - Math.Max(0, left));
+
+        InlineEditorHost.Margin = new Thickness(left, origin.Value.Y, 0, 0);
+        InlineEditorHost.Width = editorWidth;
         InlineEditorHost.Height = EffectiveRowHeight;
-        InlineEditorTextBox.Height = EffectiveRowHeight;
         InlineEditorTextBox.TextAlignment = Columns[colIndex].IsNumeric ? TextAlignment.Right : TextAlignment.Left;
-        InlineEditorTextBox.Text = isNull ? string.Empty : DataExporter.FormatCellDisplay(currentVal);
         InlineEditorHost.IsVisible = true;
 
         Dispatcher.UIThread.Post(() =>
@@ -983,15 +1018,13 @@ public partial class VirtualizedResultGrid : UserControl
 
         var row = _editingRow;
         int col = _editingColIndex;
+        bool readOnlyPreview = _isInlineValueReadOnlyPreview;
         var text = InlineEditorTextBox.Text;
 
-        InlineEditorHost.IsVisible = false;
-        _editingRow = null;
-        _editingColIndex = -1;
-        _isBeginningEdit = false;
-        _editorFocused = false;
+        CancelInlineEdit();
 
-        CellEditCommitted?.Invoke(this, new CellEditCommittedEventArgs(row, col, text, SetNull: false));
+        if (!readOnlyPreview)
+            CellEditCommitted?.Invoke(this, new CellEditCommittedEventArgs(row, col, text, SetNull: false));
 
         if (advanceToNextRow)
         {
@@ -1017,13 +1050,61 @@ public partial class VirtualizedResultGrid : UserControl
     private void CancelInlineEdit()
     {
         InlineEditorHost.IsVisible = false;
+        InlineEditorTextBox.IsReadOnly = false;
         _editingRow = null;
         _editingColIndex = -1;
         _isBeginningEdit = false;
         _editorFocused = false;
+        _isOpeningCellViewer = false;
+        _isInlineValueReadOnlyPreview = false;
+        _inlineOriginalText = null;
     }
 
-    private void FocusGrid()
+    private void OnInlineExpandButtonClick(object? sender, RoutedEventArgs e)
+    {
+        RequestCellViewerFromInlineEditor();
+    }
+
+    private void RequestCellViewerFromInlineEditor()
+    {
+        if (!InlineEditorHost.IsVisible || _editingRow is null || _editingColIndex < 0)
+            return;
+
+        var row = _editingRow;
+        int col = _editingColIndex;
+        string? draftText = !_isInlineValueReadOnlyPreview
+            && !string.Equals(InlineEditorTextBox.Text, _inlineOriginalText, StringComparison.Ordinal)
+                ? InlineEditorTextBox.Text
+                : null;
+
+        _isOpeningCellViewer = true;
+        CancelInlineEdit();
+        RequestCellViewer(row, col, draftText);
+    }
+
+    internal void RequestCellViewer(ResultRowItem row, int colIndex, string? draftText = null)
+    {
+        if (colIndex < 0 || colIndex >= Columns.Count)
+            return;
+
+        var col = Columns[colIndex];
+        var val = GetEffectiveValue(row, colIndex, out bool isNull);
+        bool canEdit = IsEditable && !col.IsReadOnly && !IsRowDeleted(row);
+
+        CellViewerRequested?.Invoke(
+            this,
+            new CellViewerRequestedEventArgs(
+                row,
+                colIndex,
+                col.Name,
+                col.DataType,
+                val,
+                isNull,
+                draftText,
+                canEdit));
+    }
+
+    public void FocusGrid()
     {
         Dispatcher.UIThread.Post(() =>
         {
@@ -1113,7 +1194,14 @@ public partial class VirtualizedResultGrid : UserControl
 
     private void OnInlineEditorKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.E
+            && e.KeyModifiers.HasFlag(KeyModifiers.Control)
+            && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            RequestCellViewerFromInlineEditor();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
         {
             CommitInlineEdit(advanceToNextRow: true);
             e.Handled = true;
@@ -1141,7 +1229,7 @@ public partial class VirtualizedResultGrid : UserControl
         }
     }
 
-    private void OnGridKeyDown(object? sender, KeyEventArgs e)
+    private void OnRowsListBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (InlineEditorHost.IsVisible)
             return;
@@ -1151,44 +1239,88 @@ public partial class VirtualizedResultGrid : UserControl
             _ = CopySelectedCellAsync();
             e.Handled = true;
         }
+        else if (e.Key == Key.E
+            && e.KeyModifiers.HasFlag(KeyModifiers.Control)
+            && e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+            && RowsListBox.SelectedItem is ResultRowItem viewRow
+            && SelectedColumnIndex >= 0)
+        {
+            RequestCellViewer(viewRow, SelectedColumnIndex);
+            e.Handled = true;
+        }
         else if ((e.Key == Key.F2 || (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None))
-            && IsEditable
             && RowsListBox.SelectedItem is ResultRowItem row)
         {
             int targetCol = SelectedColumnIndex >= 0
                 ? SelectedColumnIndex
-                : (TryFindPreferredInsertColumn(out int firstCol) ? firstCol : -1);
+                : (TryFindPreferredInsertColumn(out int firstCol) ? firstCol : (Columns.Count > 0 ? 0 : -1));
             if (targetCol >= 0)
-                BeginInlineEdit(row, targetCol);
+            {
+                if (IsEditable && !Columns[targetCol].IsReadOnly && !IsRowDeleted(row))
+                    BeginInlineEdit(row, targetCol);
+                else
+                    RequestCellViewer(row, targetCol);
+            }
             e.Handled = true;
         }
-        else if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down && RowItems.Count > 0 && Columns.Count > 0)
+        else if (RowItems.Count > 0 && Columns.Count > 0 && TryMapNavigationCommand(e.Key, e.KeyModifiers, out var navCommand))
         {
-            int rowIdx = RowsListBox.SelectedItem is ResultRowItem sel ? sel.DisplayRowIndex : 0;
-            int colIdx = SelectedColumnIndex >= 0 ? SelectedColumnIndex : 0;
+            int currentRow = RowsListBox.SelectedItem is ResultRowItem sel ? sel.DisplayRowIndex : 0;
+            int currentCol = SelectedColumnIndex;
+            int pageSize = _verticalScrollViewer is not null && _verticalScrollViewer.Viewport.Height > 0
+                ? Math.Max(1, (int)Math.Floor(_verticalScrollViewer.Viewport.Height / EffectiveRowHeight) - 1)
+                : 10;
 
-            switch (e.Key)
+            var (nextRow, nextCol) = ResultGridNavigationHelper.ComputeNextCell(
+                currentRow,
+                currentCol,
+                RowItems.Count,
+                Columns.Count,
+                navCommand,
+                pageSize);
+
+            if (nextRow >= 0 && nextCol >= 0)
             {
-                case Key.Left:
-                    colIdx = Math.Max(0, colIdx - 1);
-                    break;
-                case Key.Right:
-                    colIdx = Math.Min(Columns.Count - 1, colIdx + 1);
-                    break;
-                case Key.Up:
-                    rowIdx = Math.Max(0, rowIdx - 1);
-                    break;
-                case Key.Down:
-                    rowIdx = Math.Min(RowItems.Count - 1, rowIdx + 1);
-                    break;
+                var targetRow = RowItems[nextRow];
+                RowsListBox.ScrollIntoView(targetRow);
+                SelectCell(targetRow, nextCol);
+                EnsureColumnVisible(nextCol);
+
+                if (RowsListBox.ContainerFromItem(targetRow) is Control container)
+                    container.Focus();
+                else
+                    FocusGrid();
             }
 
-            var targetRow = RowItems[rowIdx];
-            RowsListBox.ScrollIntoView(targetRow);
-            SelectCell(targetRow, colIdx);
-            EnsureColumnVisible(colIdx);
             e.Handled = true;
         }
+    }
+
+    private static bool TryMapNavigationCommand(Key key, KeyModifiers modifiers, out GridNavigationCommand command)
+    {
+        if (modifiers == KeyModifiers.Control)
+        {
+            if (key == Key.Home) { command = GridNavigationCommand.GridStart; return true; }
+            if (key == Key.End) { command = GridNavigationCommand.GridEnd; return true; }
+        }
+
+        if (modifiers == KeyModifiers.None)
+        {
+            switch (key)
+            {
+                case Key.Left: command = GridNavigationCommand.Left; return true;
+                case Key.Right: command = GridNavigationCommand.Right; return true;
+                case Key.Up: command = GridNavigationCommand.Up; return true;
+                case Key.Down: command = GridNavigationCommand.Down; return true;
+                case Key.Home: command = GridNavigationCommand.RowStart; return true;
+                case Key.End: command = GridNavigationCommand.RowEnd; return true;
+                case Key.PageUp: command = GridNavigationCommand.PageUp; return true;
+                case Key.PageDown: command = GridNavigationCommand.PageDown; return true;
+            }
+        }
+
+        command = default;
+        return false;
     }
 
     private void BuildContextMenu()
@@ -1201,6 +1333,15 @@ public partial class VirtualizedResultGrid : UserControl
 
         var copyRowJson = new MenuItem { Header = "Copy Row as JSON" };
         copyRowJson.Click += async (_, _) => await CopySelectedRowJsonAsync();
+
+        var viewCell = new MenuItem { Header = "Open in Cell Editor..." };
+        viewCell.Click += (_, _) =>
+        {
+            if (RowsListBox.SelectedItem is not ResultRowItem row || SelectedColumnIndex < 0)
+                return;
+            int col = SelectedColumnIndex;
+            Dispatcher.UIThread.Post(() => RequestCellViewer(row, col), DispatcherPriority.Background);
+        };
 
         var editCell = new MenuItem { Header = "Edit Cell (F2)" };
         editCell.Click += (_, _) =>
@@ -1236,6 +1377,7 @@ public partial class VirtualizedResultGrid : UserControl
         menu.Items.Add(copyRowCsv);
         menu.Items.Add(copyRowJson);
         menu.Items.Add(new Separator());
+        menu.Items.Add(viewCell);
         menu.Items.Add(editCell);
         menu.Items.Add(setNull);
         menu.Items.Add(deleteRow);
@@ -1246,9 +1388,14 @@ public partial class VirtualizedResultGrid : UserControl
             bool hasRow = row is not null;
             bool hasCell = hasRow && SelectedColumnIndex >= 0 && SelectedColumnIndex < Columns.Count;
             bool canEditCell = IsEditable && hasCell && row is not null && !IsRowDeleted(row) && !Columns[SelectedColumnIndex].IsReadOnly;
+            bool isImage = hasCell && row is not null && CellContentInspector.TryDetectImage(GetEffectiveValue(row, SelectedColumnIndex, out _), out _);
             copyCell.IsEnabled = hasCell;
             copyRowCsv.IsEnabled = hasRow;
             copyRowJson.IsEnabled = hasRow;
+            viewCell.IsEnabled = hasCell;
+            viewCell.Header = isImage
+                ? "View Image..."
+                : (canEditCell ? "Open in Cell Editor..." : "View Cell Content...");
             editCell.IsEnabled = canEditCell;
             setNull.IsEnabled = canEditCell;
             deleteRow.IsEnabled = IsEditable && hasRow;
@@ -1344,7 +1491,10 @@ public sealed class ResultRowControl : Control
 
         if (e.ClickCount == 2 && props.IsLeftButtonPressed && colIndex >= 0)
         {
-            item.Owner.BeginInlineEdit(item, colIndex, this);
+            if (item.Owner.IsEditable && !item.Owner.Columns[colIndex].IsReadOnly && !item.Owner.IsRowDeleted(item))
+                item.Owner.BeginInlineEdit(item, colIndex, this);
+            else
+                item.Owner.RequestCellViewer(item, colIndex);
             e.Handled = true;
         }
     }
@@ -1434,11 +1584,7 @@ public sealed class ResultRowControl : Control
                 context.DrawRectangle(accentPen, new Rect(x + 1, 1, Math.Max(1, colW - 2), Math.Max(1, h - 2)));
 
             var val = grid.GetEffectiveValue(item, c, out bool isNull);
-            var display = isNull ? "NULL" : DataExporter.FormatCellDisplay(val);
-            if (display.Length > 200)
-                display = display[..200] + "…";
-            if (display.IndexOfAny(['\r', '\n']) >= 0)
-                display = display.Replace('\r', ' ').Replace('\n', ' ');
+            var display = isNull ? "NULL" : CellContentInspector.FormatGridCellPreview(val, 200);
 
             var cellBrush = isNull
                 ? nullBrush

@@ -38,6 +38,26 @@
         <Style Selector="Button.grid-sort-btn:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
         </Style>
+        <Style Selector="Button.inline-cell-expand-btn">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Background" Value="{DynamicResource PanelHeaderBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1,0,0,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.inline-cell-expand-btn:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+        </Style>
+        <Style Selector="Button.inline-cell-expand-btn:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        </Style>
     </UserControl.Styles>
 
     <Grid Background="{DynamicResource SurfaceBgBrush}">
@@ -83,16 +103,41 @@
                 Background="{DynamicResource InputBgBrush}"
                 BorderBrush="{DynamicResource AccentBrush}"
                 BorderThickness="1.5">
-            <TextBox x:Name="InlineEditorTextBox"
-                     MinWidth="0"
-                     MinHeight="0"
-                     BorderThickness="0"
-                     Padding="6,0"
-                     HorizontalAlignment="Stretch"
-                     VerticalAlignment="Stretch"
-                     VerticalContentAlignment="Center"
-                     Background="Transparent"
-                     Foreground="{DynamicResource TextPrimaryBrush}" />
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBox x:Name="InlineEditorTextBox"
+                         Grid.Column="0"
+                         MinWidth="0"
+                         MinHeight="0"
+                         BorderThickness="0"
+                         Padding="6,0"
+                         HorizontalAlignment="Stretch"
+                         VerticalAlignment="Stretch"
+                         VerticalContentAlignment="Center"
+                         Background="Transparent"
+                         Foreground="{DynamicResource TextPrimaryBrush}" />
+                <Button x:Name="InlineExpandButton"
+                        Grid.Column="1"
+                        Classes="inline-cell-expand-btn"
+                        Focusable="False"
+                        VerticalAlignment="Stretch"
+                        ToolTip.Tip="Open in Cell Editor (Ctrl+Shift+E)">
+                    <Grid Width="13" Height="13">
+                        <Path x:Name="InlineExpandEditorIcon"
+                              Data="M8,1 H12 V5 M12,1 L7.5,5.5 M5,12 H1 V8 M1,12 L5.5,7.5"
+                              Stroke="{Binding $parent[Button].Foreground}"
+                              StrokeThickness="1.35"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round" />
+                        <Path x:Name="InlineExpandImageIcon"
+                              IsVisible="False"
+                              Data="M1.5,2.5 H11.5 V10.5 H1.5 Z M2.5,9.5 L5,6.5 L7.5,8.5 L9.5,6.5 L11,9.5"
+                              Stroke="{Binding $parent[Button].Foreground}"
+                              StrokeThickness="1.25"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round" />
+                    </Grid>
+                </Button>
+            </Grid>
         </Border>
     </Grid>
 </UserControl>

@@ -11,6 +11,11 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <AssemblyName>DbSharper</AssemblyName>
     <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>
+    <Product>DbSharper</Product>
+    <Company>SolRIA Ideal Software Solutions LDA</Company>
+    <Authors>SolRIA Ideal Software Solutions LDA</Authors>
+    <Description>Fast, lightweight, NativeAOT cross-platform SQL desktop client for SQLite, PostgreSQL, MySQL, and MariaDB.</Description>
+    <Copyright>Copyright (c) SolRIA Ideal Software Solutions LDA</Copyright>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

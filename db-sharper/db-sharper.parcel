@@ -10,8 +10,9 @@
             "property": "AssemblyName"
         },
         "ApplicationName": "DbSharper",
-        "Version": "1.0.3",
+        "Version": "1.0.4",
         "Icon": "Assets/app-icon.png",
+        "Company": "SolRIA Ideal Software Solutions LDA",
         "FileTypes": [
             {
                 "Name": "SQLite Database",
@@ -40,10 +41,14 @@
         ]
     },
     "LinuxSettings": {
+        "AppIcon": "Assets/app-icon.svg",
+        "CopyrightFile": "../LICENSE.txt",
+        "DesktopCategory": "Development",
         "CreateBinSymlink": "True"
     },
     "Win32Settings": {
-        "InstallerIcon": "Assets/app-icon.png",
+        "InstallerIcon": "Assets/app-icon.ico",
+        "InstallerLicense": "../LICENSE.txt",
         "InstallerRequiresAdmin": "False",
         "IncludeUninstaller": "True",
         "SigningType": "WindowsCertificateStore",
@@ -54,7 +59,11 @@
     },
     "MacOsSettings": {
         "CreateBundle": true,
-        "BundleIdentifier": "com.CompanyName.DbSharper",
+        "BundleIdentifier": "pt.solria.dbsharper",
+        "BundleCategory": "DeveloperTools",
+        "AppIcon": "Assets/app-icon.svg",
+        "DmgBackground": "../installer/macos/dmg-background.tiff",
+        "DmgLicense": "../LICENSE.txt",
         "SigningCredentialsType": "AdHoc"
     },
     "PublishSettings": {

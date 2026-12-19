@@ -119,6 +119,23 @@ dotnet test db-sharper.slnx
 dotnet publish db-sharper/db-sharper.csproj -c Release
 ```
 
+### Build Installers
+
+```bash
+# Branded Windows NSIS installer (uses db-sharper/db-sharper.parcel + Parcel's bundled makensis.exe)
+pwsh -File scripts/build-installer.ps1
+
+# Local unsigned Windows installer build (skips Authenticode signing)
+pwsh -File scripts/build-installer.ps1 -SkipSigning
+
+# Cross-platform packages via Avalonia Parcel (macOS DMG / Linux DEB)
+parcel pack db-sharper/db-sharper.parcel -r osx-arm64 -p dmg
+parcel pack db-sharper/db-sharper.parcel -r linux-x64 -p deb
+
+# Optional: regenerate installer bitmap/TIFF branding assets (requires Python + Pillow)
+python installer/generate-assets.py
+```
+
 ---
 
 ## Project Structure

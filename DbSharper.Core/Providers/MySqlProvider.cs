@@ -25,7 +25,9 @@ public sealed class MySqlProvider(DatabaseEngine engine = DatabaseEngine.MySql) 
             AllowPublicKeyRetrieval = true,
             Pooling = false,
             ConnectionTimeout = 15,
-            DefaultCommandTimeout = 60
+            DefaultCommandTimeout = 60,
+            GuidFormat = MySqlGuidFormat.None,
+            AllowZeroDateTime = true
         };
 
         if (!string.IsNullOrWhiteSpace(profile.AdditionalParameters))

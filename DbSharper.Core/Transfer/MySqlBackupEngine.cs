@@ -19,9 +19,20 @@ public static partial class MySqlBackupEngine
         var builder = new MySqlConnectionStringBuilder(baseCs)
         {
             DefaultCommandTimeout = 0,
-            AllowUserVariables = true
+            AllowUserVariables = true,
+            GuidFormat = MySqlGuidFormat.None,
+            AllowZeroDateTime = true,
+            TreatTinyAsBoolean = false
         };
         return builder.ConnectionString;
+    }
+
+    internal static string FormatMySqlLiteral(object? value, bool isDateOnly = false)
+    {
+        if (value is MySqlDateTime mdt)
+            return $"'{SqlDialectHelper.FormatMySqlDateTimeValue(mdt, isDateOnly)}'";
+
+        return SqlDialectHelper.FormatLiteral(DatabaseEngine.MySql, value);
     }
 
     public static async Task<(string? Charset, string? Collation)> GetDatabaseCharsetAsync(
@@ -172,56 +183,76 @@ public static partial class MySqlBackupEngine
 
                 if (req.Scope != TransferScope.SchemaOnly)
                 {
-                    var cols = await LoadWritableColumnsAsync(conn, req.DatabaseName, tblName, ct).ConfigureAwait(false);
-                    if (cols.Count > 0)
+                    try
                     {
-                        var colListSql = string.Join(", ", cols.Select(c => SqlDialectHelper.QuoteIdentifier(DatabaseEngine.MySql, c)));
-                        await using var selectCmd = conn.CreateCommand();
-                        selectCmd.CommandText = $"SELECT {colListSql} FROM {quotedTbl};";
-                        await using var r = await selectCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-
-                        var insertPrefix = $"INSERT INTO {quotedTbl} ({colListSql}) VALUES ";
-                        var batchSb = new StringBuilder(8192);
-                        int inBatch = 0;
-
-                        while (await r.ReadAsync(ct).ConfigureAwait(false))
+                        var cols = await LoadWritableColumnsAsync(conn, req.DatabaseName, tblName, ct).ConfigureAwait(false);
+                        if (cols.Count > 0)
                         {
-                            if (inBatch == 0)
-                                batchSb.Append(insertPrefix);
-                            else
-                                batchSb.Append(",\n");
+                            var colListSql = string.Join(", ", cols.Select(c => SqlDialectHelper.QuoteIdentifier(DatabaseEngine.MySql, c)));
+                            await using var selectCmd = conn.CreateCommand();
+                            selectCmd.CommandText = $"SELECT {colListSql} FROM {quotedTbl};";
+                            await using var r = await selectCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
-                            batchSb.Append('(');
+                            var isDateCol = new bool[cols.Count];
                             for (int c = 0; c < cols.Count; c++)
                             {
-                                if (c > 0)
-                                    batchSb.Append(", ");
-                                var val = r.IsDBNull(c) ? null : r.GetValue(c);
-                                batchSb.Append(SqlDialectHelper.FormatLiteral(DatabaseEngine.MySql, val));
+                                try
+                                {
+                                    isDateCol[c] = string.Equals(r.GetDataTypeName(c), "DATE", StringComparison.OrdinalIgnoreCase);
+                                }
+                                catch
+                                {
+                                    isDateCol[c] = false;
+                                }
                             }
-                            batchSb.Append(')');
-                            inBatch++;
-                            rowsProcessed++;
 
-                            if (inBatch >= batchSize)
+                            var insertPrefix = $"INSERT INTO {quotedTbl} ({colListSql}) VALUES ";
+                            var batchSb = new StringBuilder(8192);
+                            int inBatch = 0;
+
+                            while (await r.ReadAsync(ct).ConfigureAwait(false))
+                            {
+                                if (inBatch == 0)
+                                    batchSb.Append(insertPrefix);
+                                else
+                                    batchSb.Append(",\n");
+
+                                batchSb.Append('(');
+                                for (int c = 0; c < cols.Count; c++)
+                                {
+                                    if (c > 0)
+                                        batchSb.Append(", ");
+                                    var val = r.IsDBNull(c) ? null : r.GetValue(c);
+                                    batchSb.Append(FormatMySqlLiteral(val, isDateCol[c]));
+                                }
+                                batchSb.Append(')');
+                                inBatch++;
+                                rowsProcessed++;
+
+                                if (inBatch >= batchSize)
+                                {
+                                    batchSb.Append(';');
+                                    await writer.WriteLineAsync(batchSb.ToString()).ConfigureAwait(false);
+                                    batchSb.Clear();
+                                    inBatch = 0;
+
+                                    if (rowsProcessed % 1000 == 0)
+                                        progress?.Report(new TransferProgress("Exporting data", $"Exporting {tblName}: {rowsProcessed:N0} rows...", pct, rowsProcessed, atomicWriter.UncompressedBytesWritten));
+                                }
+                            }
+
+                            if (inBatch > 0)
                             {
                                 batchSb.Append(';');
                                 await writer.WriteLineAsync(batchSb.ToString()).ConfigureAwait(false);
-                                batchSb.Clear();
-                                inBatch = 0;
-
-                                if (rowsProcessed % 1000 == 0)
-                                    progress?.Report(new TransferProgress("Exporting data", $"Exporting {tblName}: {rowsProcessed:N0} rows...", pct, rowsProcessed, atomicWriter.UncompressedBytesWritten));
                             }
-                        }
 
-                        if (inBatch > 0)
-                        {
-                            batchSb.Append(';');
-                            await writer.WriteLineAsync(batchSb.ToString()).ConfigureAwait(false);
+                            await writer.WriteLineAsync().ConfigureAwait(false);
                         }
-
-                        await writer.WriteLineAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        throw new InvalidOperationException($"Failed while exporting table '{tblName}': {ex.Message}", ex);
                     }
                 }
 
@@ -383,39 +414,46 @@ public static partial class MySqlBackupEngine
 
             if (req.Scope != TransferScope.SchemaOnly)
             {
-                var cols = await LoadWritableColumnsAsync(srcConn, req.SourceDatabaseName, tblName, ct).ConfigureAwait(false);
-                if (cols.Count > 0)
+                try
                 {
-                    var colListSql = string.Join(", ", cols.Select(c => SqlDialectHelper.QuoteIdentifier(DatabaseEngine.MySql, c)));
-                    int maxBatch = Math.Max(1, Math.Min(req.BatchSize, Math.Max(1, 20000 / cols.Count)));
-
-                    await using var selectCmd = srcConn.CreateCommand();
-                    selectCmd.CommandText = $"SELECT {colListSql} FROM {quotedTbl};";
-                    await using var reader = await selectCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-
-                    var batchRows = new List<object?[]>(maxBatch);
-                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    var cols = await LoadWritableColumnsAsync(srcConn, req.SourceDatabaseName, tblName, ct).ConfigureAwait(false);
+                    if (cols.Count > 0)
                     {
-                        var row = new object?[cols.Count];
-                        for (int c = 0; c < cols.Count; c++)
-                            row[c] = reader.IsDBNull(c) ? DBNull.Value : reader.GetValue(c);
+                        var colListSql = string.Join(", ", cols.Select(c => SqlDialectHelper.QuoteIdentifier(DatabaseEngine.MySql, c)));
+                        int maxBatch = Math.Max(1, Math.Min(req.BatchSize, Math.Max(1, 20000 / cols.Count)));
 
-                        batchRows.Add(row);
-                        if (batchRows.Count >= maxBatch)
+                        await using var selectCmd = srcConn.CreateCommand();
+                        selectCmd.CommandText = $"SELECT {colListSql} FROM {quotedTbl};";
+                        await using var reader = await selectCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+                        var batchRows = new List<object?[]>(maxBatch);
+                        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                        {
+                            var row = new object?[cols.Count];
+                            for (int c = 0; c < cols.Count; c++)
+                                row[c] = reader.IsDBNull(c) ? DBNull.Value : reader.GetValue(c);
+
+                            batchRows.Add(row);
+                            if (batchRows.Count >= maxBatch)
+                            {
+                                await InsertBatchAsync(dstConn, quotedTbl, colListSql, cols.Count, batchRows, ct).ConfigureAwait(false);
+                                rowsCopied += batchRows.Count;
+                                batchRows.Clear();
+                                progress?.Report(new TransferProgress("Copying data", $"Table {tblName}: {rowsCopied:N0} rows...", pct, rowsCopied));
+                            }
+                        }
+
+                        if (batchRows.Count > 0)
                         {
                             await InsertBatchAsync(dstConn, quotedTbl, colListSql, cols.Count, batchRows, ct).ConfigureAwait(false);
                             rowsCopied += batchRows.Count;
                             batchRows.Clear();
-                            progress?.Report(new TransferProgress("Copying data", $"Table {tblName}: {rowsCopied:N0} rows...", pct, rowsCopied));
                         }
                     }
-
-                    if (batchRows.Count > 0)
-                    {
-                        await InsertBatchAsync(dstConn, quotedTbl, colListSql, cols.Count, batchRows, ct).ConfigureAwait(false);
-                        rowsCopied += batchRows.Count;
-                        batchRows.Clear();
-                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new InvalidOperationException($"Failed while copying table '{tblName}': {ex.Message}", ex);
                 }
             }
 

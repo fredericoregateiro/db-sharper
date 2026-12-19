@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace DbSharper.ViewModels;
@@ -18,11 +18,6 @@ public enum SchemaNodeKind
 public partial class SchemaTreeNodeViewModel : ObservableObject
 {
     private static readonly IReadOnlyList<SchemaTreeNodeViewModel> EmptyChildren = [];
-    private static readonly SchemaTreeNodeViewModel LazyPlaceholder = new()
-    {
-        Title = "Loading...",
-        Kind = SchemaNodeKind.Folder
-    };
 
     private Func<IReadOnlyList<SchemaTreeNodeViewModel>>? _lazyChildrenFactory;
     private IReadOnlyList<SchemaTreeNodeViewModel> _children = EmptyChildren;
@@ -33,9 +28,14 @@ public partial class SchemaTreeNodeViewModel : ObservableObject
     public SchemaNodeKind Kind { get; init; }
     public string? SchemaName { get; init; }
     public string? TableName { get; init; }
+    public int Depth { get; init; }
+    public Thickness IndentMargin => new(Depth * 16, 0, 0, 0);
+    public SchemaTreeNodeViewModel? Parent { get; init; }
 
     [ObservableProperty]
     private bool _isExpanded;
+
+    public bool HasChildren => _lazyChildrenFactory is not null || _children.Count > 0;
 
     public IReadOnlyList<SchemaTreeNodeViewModel> Children => _children;
 
@@ -43,33 +43,27 @@ public partial class SchemaTreeNodeViewModel : ObservableObject
     {
         _lazyChildrenFactory = null;
         _children = children.Count == 0 ? EmptyChildren : children;
+        OnPropertyChanged(nameof(HasChildren));
     }
 
     public void SetLazyChildren(Func<IReadOnlyList<SchemaTreeNodeViewModel>> factory)
     {
         _lazyChildrenFactory = factory;
-        _children = new ObservableCollection<SchemaTreeNodeViewModel> { LazyPlaceholder };
+        _children = EmptyChildren;
+        OnPropertyChanged(nameof(HasChildren));
     }
 
-    partial void OnIsExpandedChanged(bool value)
+    public IReadOnlyList<SchemaTreeNodeViewModel> MaterializeChildren()
     {
-        if (!value || _lazyChildrenFactory is null)
-            return;
-
-        var factory = _lazyChildrenFactory;
-        _lazyChildrenFactory = null;
-        var materialized = factory();
-
-        if (_children is ObservableCollection<SchemaTreeNodeViewModel> obs)
+        if (_lazyChildrenFactory is not null)
         {
-            obs.Clear();
-            foreach (var child in materialized)
-                obs.Add(child);
-        }
-        else
-        {
+            var factory = _lazyChildrenFactory;
+            _lazyChildrenFactory = null;
+            var materialized = factory();
             _children = materialized.Count == 0 ? EmptyChildren : materialized;
-            OnPropertyChanged(nameof(Children));
+            OnPropertyChanged(nameof(HasChildren));
         }
+
+        return _children;
     }
 }

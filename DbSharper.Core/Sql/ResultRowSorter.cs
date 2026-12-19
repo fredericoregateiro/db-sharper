@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using DbSharper.Core.Export;
 using DbSharper.Core.Models;
+using MySqlConnector;
 
 namespace DbSharper.Core.Sql;
 
@@ -82,6 +83,12 @@ public static class ResultRowSorter
 
         if (a is TimeOnly toa && b is TimeOnly tob)
             return toa.CompareTo(tob);
+
+        if (a is MySqlDateTime mdta && b is MySqlDateTime mdtb)
+        {
+            return (mdta.Year, mdta.Month, mdta.Day, mdta.Hour, mdta.Minute, mdta.Second, mdta.Microsecond)
+                .CompareTo((mdtb.Year, mdtb.Month, mdtb.Day, mdtb.Hour, mdtb.Minute, mdtb.Second, mdtb.Microsecond));
+        }
 
         if (a is Guid ga && b is Guid gb)
             return ga.CompareTo(gb);

@@ -27,9 +27,15 @@ public partial class MainWindowViewModel : ObservableObject
     private bool _isLoadingState;
     private bool _isSwitchingWorkspace;
     private CancellationTokenSource? _autoSaveCts;
+    private CancellationTokenSource? _schemaFilterCts;
+    private SchemaSearchIndex? _schemaSearchIndex;
     private readonly SemaphoreSlim _openSqliteFileGate = new(1, 1);
     private string? _pendingStartupFilePath;
     private const int AutoSaveDebounceMs = 600;
+    private const int SchemaFilterDebounceMs = 50;
+    private const int OffThreadSearchTableThreshold = 500;
+    private const int OffThreadSearchColumnThreshold = 10_000;
+    private const int AutoExpandMaxMatchedTables = 25;
 
     public bool HasCompletedStartup { get; private set; }
 
@@ -58,7 +64,7 @@ public partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<ConnectionItemViewModel> FilteredQuickConnections { get; } = [];
     public ObservableCollection<string> AvailableDatabases { get; } = [];
     public ObservableCollection<DatabaseOptionViewModel> FilteredDatabases { get; } = [];
-    public ObservableCollection<SchemaTreeNodeViewModel> SchemaTree { get; } = [];
+    public BulkObservableCollection<SchemaTreeNodeViewModel> SchemaTree { get; } = [];
     public ObservableCollection<QueryTabViewModel> Tabs { get; } = [];
     public ObservableCollection<QueryHistoryEntry> FilteredHistory { get; } = [];
     private readonly List<QueryHistoryEntry> _allHistory = [];
@@ -73,6 +79,8 @@ public partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string SchemaFilter { get; set; } = string.Empty;
+
+    public bool HasSchemaFilter => !string.IsNullOrEmpty(SchemaFilter);
 
     [ObservableProperty]
     public partial string HistoryFilter { get; set; } = string.Empty;
@@ -607,7 +615,14 @@ public partial class MainWindowViewModel : ObservableObject
         PersistSettings();
     }
 
-    partial void OnSchemaFilterChanged(string value) => RebuildSchemaTree();
+    partial void OnSchemaFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSchemaFilter));
+        ScheduleSchemaTreeUpdate();
+    }
+
+    [RelayCommand]
+    private void ClearSchemaFilter() => SchemaFilter = string.Empty;
     partial void OnHistoryFilterChanged(string value) => RebuildFilteredHistory();
     partial void OnDatabaseFilterChanged(string value) => RebuildFilteredDatabases();
     partial void OnConnectionQuickFilterChanged(string value) => RebuildFilteredQuickConnections();
@@ -1373,6 +1388,8 @@ public partial class MainWindowViewModel : ObservableObject
         ActiveDatabase = string.Empty;
         AvailableDatabases.Clear();
         FilteredDatabases.Clear();
+        CancelPendingSchemaFilter();
+        _schemaSearchIndex = null;
         CurrentSchema = null;
         SchemaTree.Clear();
         foreach (var c in Connections)
@@ -1400,8 +1417,11 @@ public partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            CurrentSchema = await ActiveSession.LoadSchemaAsync();
-            RebuildSchemaTree();
+            var schema = await ActiveSession.LoadSchemaAsync();
+            var index = await Task.Run(() => SchemaSearchIndex.Build(schema));
+            CurrentSchema = schema;
+            _schemaSearchIndex = index;
+            ApplySchemaFilterImmediate();
             foreach (var t in Tabs)
                 t.NotifySchemaUpdated();
         }
@@ -1505,78 +1525,185 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private void RebuildSchemaTree()
+    private bool IsSchemaDatabaseListMode() =>
+        HasActiveConnection && SupportsDatabaseSwitching && !HasActiveDatabase && AvailableDatabases.Count > 0;
+
+    private void CancelPendingSchemaFilter()
     {
-        SchemaTree.Clear();
-        if (CurrentSchema is null)
+        if (_schemaFilterCts is null)
             return;
 
-        var filter = (SchemaFilter ?? string.Empty).Trim();
-        bool hasFilter = !string.IsNullOrEmpty(filter);
+        _schemaFilterCts.Cancel();
+        _schemaFilterCts.Dispose();
+        _schemaFilterCts = null;
+    }
 
-        if (HasActiveConnection && SupportsDatabaseSwitching && !HasActiveDatabase && AvailableDatabases.Count > 0)
+    private void ScheduleSchemaTreeUpdate()
+    {
+        CancelPendingSchemaFilter();
+
+        bool dbListMode = IsSchemaDatabaseListMode();
+        if (!dbListMode && (_schemaSearchIndex is null || CurrentSchema is null))
         {
-            foreach (var db in AvailableDatabases)
-            {
-                if (hasFilter && !db.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                SchemaTree.Add(new SchemaTreeNodeViewModel
-                {
-                    Title = db,
-                    Subtitle = "Double-click to connect",
-                    IconGlyph = "🗄",
-                    Kind = SchemaNodeKind.Database,
-                    SchemaName = db
-                });
-            }
+            SchemaTree.Clear();
             return;
         }
 
-        foreach (var schema in CurrentSchema.Schemas)
+        var filter = (SchemaFilter ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(filter))
         {
+            ApplySchemaFilterImmediate();
+            return;
+        }
+
+        _schemaFilterCts = new CancellationTokenSource();
+        var token = _schemaFilterCts.Token;
+        var capturedIndex = _schemaSearchIndex;
+        _ = DebouncedRebuildSchemaTreeAsync(filter, capturedIndex, token);
+    }
+
+    private void ApplySchemaFilterImmediate()
+    {
+        CancelPendingSchemaFilter();
+
+        var filter = (SchemaFilter ?? string.Empty).Trim();
+        if (IsSchemaDatabaseListMode())
+        {
+            SchemaTree.ReplaceAll(BuildDatabaseListRows(filter));
+            return;
+        }
+
+        var index = _schemaSearchIndex;
+        if (index is null)
+        {
+            SchemaTree.Clear();
+            return;
+        }
+
+        SchemaTree.ReplaceAll(BuildFlattenedSchemaRows(index, filter));
+    }
+
+    private async Task DebouncedRebuildSchemaTreeAsync(
+        string filter,
+        SchemaSearchIndex? index,
+        CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(SchemaFilterDebounceMs, ct);
+            if (ct.IsCancellationRequested)
+                return;
+
+            if (IsSchemaDatabaseListMode())
+            {
+                SchemaTree.ReplaceAll(BuildDatabaseListRows(filter));
+                return;
+            }
+
+            if (index is null || !ReferenceEquals(index, _schemaSearchIndex))
+                return;
+
+            bool runOffThread = index.TotalTableCount >= OffThreadSearchTableThreshold
+                || index.TotalColumnCount >= OffThreadSearchColumnThreshold;
+
+            var rows = runOffThread
+                ? await Task.Run(() => BuildFlattenedSchemaRows(index, filter), ct)
+                : BuildFlattenedSchemaRows(index, filter);
+
+            if (!ct.IsCancellationRequested && ReferenceEquals(index, _schemaSearchIndex))
+                SchemaTree.ReplaceAll(rows);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private List<SchemaTreeNodeViewModel> BuildDatabaseListRows(string filter)
+    {
+        bool hasFilter = !string.IsNullOrEmpty(filter);
+        var rows = new List<SchemaTreeNodeViewModel>(AvailableDatabases.Count);
+
+        foreach (var db in AvailableDatabases)
+        {
+            if (hasFilter && !db.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            rows.Add(new SchemaTreeNodeViewModel
+            {
+                Title = db,
+                Subtitle = "Double-click to connect",
+                IconGlyph = "🗄",
+                Kind = SchemaNodeKind.Database,
+                SchemaName = db,
+                Depth = 0
+            });
+        }
+
+        return rows;
+    }
+
+    private static List<SchemaTreeNodeViewModel> BuildFlattenedSchemaRows(
+        SchemaSearchIndex index,
+        string filter)
+    {
+        var result = index.Search(filter);
+        var rows = new List<SchemaTreeNodeViewModel>(result.TotalMatchedTables + result.Groups.Count);
+
+        for (int g = 0; g < result.Groups.Count; g++)
+        {
+            var group = result.Groups[g];
+            var schema = group.Schema;
+            var matches = group.Matches;
+
             var schemaNode = new SchemaTreeNodeViewModel
             {
                 Title = schema.Name,
-                Subtitle = $"{schema.Tables.Count} objects",
+                Subtitle = result.IsFiltered
+                    ? $"{matches.Count} of {schema.Tables.Length} objects"
+                    : schema.ObjectsSubtitle,
                 IconGlyph = "📁",
                 Kind = SchemaNodeKind.Schema,
                 SchemaName = schema.Name,
+                Depth = 0,
                 IsExpanded = true
             };
 
-            var tableNodes = new List<SchemaTreeNodeViewModel>(schema.Tables.Count);
-            foreach (var tbl in schema.Tables)
+            var tableNodes = new List<SchemaTreeNodeViewModel>(matches.Count);
+            for (int m = 0; m < matches.Count; m++)
             {
-                if (hasFilter && !tbl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                    && !tbl.Columns.Any(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
+                var match = matches[m];
+                var tbl = match.Table;
+                bool hasMatchingCols = match.MatchingColumns.Count > 0;
+                bool autoExpand = result.IsFiltered
+                    && hasMatchingCols
+                    && (!match.MatchedByTableName
+                        || filter.Length >= 2
+                        || result.TotalMatchedTables <= AutoExpandMaxMatchedTables);
 
                 var tblNode = new SchemaTreeNodeViewModel
                 {
                     Title = tbl.Name,
-                    Subtitle = tbl.EstimatedRowCount.HasValue ? $"~{tbl.EstimatedRowCount.Value:N0} rows" : (tbl.IsView ? "view" : $"{tbl.Columns.Count} cols"),
-                    IconGlyph = tbl.IsView ? "👁" : "▦",
+                    Subtitle = tbl.Subtitle,
+                    IconGlyph = tbl.IconGlyph,
                     Kind = tbl.IsView ? SchemaNodeKind.View : SchemaNodeKind.Table,
                     SchemaName = schema.Name,
                     TableName = tbl.Name,
-                    IsExpanded = hasFilter
+                    Depth = 1,
+                    Parent = schemaNode,
+                    IsExpanded = autoExpand
                 };
 
-                bool hasDetails = tbl.Columns.Count > 0 || tbl.Indexes.Count > 0 || tbl.ForeignKeys.Count > 0;
-                if (hasDetails)
+                if (tbl.HasDetails)
                 {
-                    var capturedSchema = schema;
-                    var capturedTable = tbl;
-                    if (hasFilter)
+                    if (autoExpand)
                     {
-                        tblNode.SetChildren(BuildTableDetailFolders(capturedSchema.Name, capturedTable, expandFolders: true));
+                        tblNode.SetChildren(BuildTableDetailFolders(tbl, tblNode, match.MatchingColumns, expandColumns: true));
                     }
                     else
                     {
-                        tblNode.SetLazyChildren(() => BuildTableDetailFolders(capturedSchema.Name, capturedTable, expandFolders: false));
+                        var capturedTable = tbl;
+                        var capturedTableNode = tblNode;
+                        tblNode.SetLazyChildren(() => BuildTableDetailFolders(capturedTable, capturedTableNode, matchingColumns: null, expandColumns: false));
                     }
                 }
 
@@ -1584,88 +1711,199 @@ public partial class MainWindowViewModel : ObservableObject
             }
 
             schemaNode.SetChildren(tableNodes);
+            rows.Add(schemaNode);
+            AppendVisibleDescendants(schemaNode, rows);
+        }
 
-            if (tableNodes.Count > 0 || !hasFilter)
-                SchemaTree.Add(schemaNode);
+        return rows;
+    }
+
+    private static void AppendVisibleDescendants(
+        SchemaTreeNodeViewModel node,
+        List<SchemaTreeNodeViewModel> target)
+    {
+        if (!node.IsExpanded)
+            return;
+
+        var children = node.Children;
+        for (int i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            target.Add(child);
+            if (child.IsExpanded && child.Children.Count > 0)
+                AppendVisibleDescendants(child, target);
+        }
+    }
+
+    public void ToggleSchemaNodeExpand(SchemaTreeNodeViewModel node) =>
+        SetSchemaNodeExpanded(node, !node.IsExpanded);
+
+    public void SetSchemaNodeExpanded(SchemaTreeNodeViewModel node, bool expand)
+    {
+        if (!node.HasChildren || node.IsExpanded == expand)
+            return;
+
+        int index = SchemaTree.IndexOf(node);
+        if (index < 0)
+            return;
+
+        if (expand)
+        {
+            node.MaterializeChildren();
+            node.IsExpanded = true;
+            var descendants = new List<SchemaTreeNodeViewModel>(node.Children.Count);
+            AppendVisibleDescendants(node, descendants);
+            SchemaTree.InsertRange(index + 1, descendants);
+        }
+        else
+        {
+            node.IsExpanded = false;
+            int removeStart = index + 1;
+            int removeEnd = removeStart;
+            int nodeDepth = node.Depth;
+            while (removeEnd < SchemaTree.Count && SchemaTree[removeEnd].Depth > nodeDepth)
+                removeEnd++;
+
+            int count = removeEnd - removeStart;
+            if (count > 0)
+                SchemaTree.RemoveRange(removeStart, count);
         }
     }
 
     private static IReadOnlyList<SchemaTreeNodeViewModel> BuildTableDetailFolders(
-        string schemaName,
-        TableInfo tbl,
-        bool expandFolders)
+        IndexedTable indexedTable,
+        SchemaTreeNodeViewModel tableNode,
+        IReadOnlyList<IndexedColumn>? matchingColumns,
+        bool expandColumns)
     {
+        var tbl = indexedTable.Table;
         var folders = new List<SchemaTreeNodeViewModel>(3);
 
-        var colNodes = new List<SchemaTreeNodeViewModel>(tbl.Columns.Count);
-        foreach (var col in tbl.Columns)
-        {
-            colNodes.Add(new SchemaTreeNodeViewModel
-            {
-                Title = col.Name,
-                Subtitle = $"{col.DataType}{(col.IsPrimaryKey ? " [PK]" : "")}{(col.IsNullable ? "" : " NOT NULL")}",
-                IconGlyph = col.IsPrimaryKey ? "🔑" : "•",
-                Kind = SchemaNodeKind.Column,
-                SchemaName = schemaName,
-                TableName = tbl.Name
-            });
-        }
+        bool showOnlyMatchingCols = matchingColumns is { Count: > 0 };
+        int colCount = showOnlyMatchingCols ? matchingColumns!.Count : indexedTable.Columns.Length;
+        var colNodes = new List<SchemaTreeNodeViewModel>(colCount);
 
         var colsFolder = new SchemaTreeNodeViewModel
         {
-            Title = $"Columns ({tbl.Columns.Count})",
+            Title = showOnlyMatchingCols
+                ? $"Columns ({matchingColumns!.Count}/{indexedTable.Columns.Length})"
+                : $"Columns ({indexedTable.Columns.Length})",
             IconGlyph = "▤",
             Kind = SchemaNodeKind.Folder,
-            IsExpanded = expandFolders
+            Depth = 2,
+            Parent = tableNode,
+            IsExpanded = expandColumns
         };
+
+        if (showOnlyMatchingCols)
+        {
+            for (int i = 0; i < matchingColumns!.Count; i++)
+            {
+                var col = matchingColumns[i];
+                colNodes.Add(new SchemaTreeNodeViewModel
+                {
+                    Title = col.Name,
+                    Subtitle = col.Subtitle,
+                    IconGlyph = col.IconGlyph,
+                    Kind = SchemaNodeKind.Column,
+                    SchemaName = indexedTable.SchemaName,
+                    TableName = indexedTable.Name,
+                    Depth = 3,
+                    Parent = colsFolder
+                });
+            }
+        }
+        else
+        {
+            for (int i = 0; i < indexedTable.Columns.Length; i++)
+            {
+                var col = indexedTable.Columns[i];
+                colNodes.Add(new SchemaTreeNodeViewModel
+                {
+                    Title = col.Name,
+                    Subtitle = col.Subtitle,
+                    IconGlyph = col.IconGlyph,
+                    Kind = SchemaNodeKind.Column,
+                    SchemaName = indexedTable.SchemaName,
+                    TableName = indexedTable.Name,
+                    Depth = 3,
+                    Parent = colsFolder
+                });
+            }
+        }
+
         colsFolder.SetChildren(colNodes);
         folders.Add(colsFolder);
 
         if (tbl.Indexes.Count > 0)
         {
-            var idxNodes = new List<SchemaTreeNodeViewModel>(tbl.Indexes.Count);
-            foreach (var idx in tbl.Indexes)
-            {
-                idxNodes.Add(new SchemaTreeNodeViewModel
-                {
-                    Title = idx.Name,
-                    Subtitle = $"{(idx.IsUnique ? "UNIQUE " : "")}({string.Join(", ", idx.Columns)})",
-                    IconGlyph = "•",
-                    Kind = SchemaNodeKind.Index
-                });
-            }
-
             var idxFolder = new SchemaTreeNodeViewModel
             {
                 Title = $"Indexes ({tbl.Indexes.Count})",
                 IconGlyph = "⚡",
-                Kind = SchemaNodeKind.Folder
+                Kind = SchemaNodeKind.Folder,
+                Depth = 2,
+                Parent = tableNode
             };
-            idxFolder.SetChildren(idxNodes);
+
+            var capturedIndexes = tbl.Indexes;
+            var capturedIdxFolder = idxFolder;
+            idxFolder.SetLazyChildren(() =>
+            {
+                var idxNodes = new List<SchemaTreeNodeViewModel>(capturedIndexes.Count);
+                for (int i = 0; i < capturedIndexes.Count; i++)
+                {
+                    var idx = capturedIndexes[i];
+                    idxNodes.Add(new SchemaTreeNodeViewModel
+                    {
+                        Title = idx.Name,
+                        Subtitle = $"{(idx.IsUnique ? "UNIQUE " : "")}({string.Join(", ", idx.Columns)})",
+                        IconGlyph = "•",
+                        Kind = SchemaNodeKind.Index,
+                        Depth = 3,
+                        Parent = capturedIdxFolder
+                    });
+                }
+
+                return idxNodes;
+            });
+
             folders.Add(idxFolder);
         }
 
         if (tbl.ForeignKeys.Count > 0)
         {
-            var fkNodes = new List<SchemaTreeNodeViewModel>(tbl.ForeignKeys.Count);
-            foreach (var fk in tbl.ForeignKeys)
-            {
-                fkNodes.Add(new SchemaTreeNodeViewModel
-                {
-                    Title = fk.Column,
-                    Subtitle = $"→ {fk.ReferencedTable}.{fk.ReferencedColumn}",
-                    IconGlyph = "↗",
-                    Kind = SchemaNodeKind.ForeignKey
-                });
-            }
-
             var fkFolder = new SchemaTreeNodeViewModel
             {
                 Title = $"Foreign Keys ({tbl.ForeignKeys.Count})",
                 IconGlyph = "🔗",
-                Kind = SchemaNodeKind.Folder
+                Kind = SchemaNodeKind.Folder,
+                Depth = 2,
+                Parent = tableNode
             };
-            fkFolder.SetChildren(fkNodes);
+
+            var capturedFks = tbl.ForeignKeys;
+            var capturedFkFolder = fkFolder;
+            fkFolder.SetLazyChildren(() =>
+            {
+                var fkNodes = new List<SchemaTreeNodeViewModel>(capturedFks.Count);
+                for (int i = 0; i < capturedFks.Count; i++)
+                {
+                    var fk = capturedFks[i];
+                    fkNodes.Add(new SchemaTreeNodeViewModel
+                    {
+                        Title = fk.Column,
+                        Subtitle = $"→ {fk.ReferencedTable}.{fk.ReferencedColumn}",
+                        IconGlyph = "↗",
+                        Kind = SchemaNodeKind.ForeignKey,
+                        Depth = 3,
+                        Parent = capturedFkFolder
+                    });
+                }
+
+                return fkNodes;
+            });
+
             folders.Add(fkFolder);
         }
 

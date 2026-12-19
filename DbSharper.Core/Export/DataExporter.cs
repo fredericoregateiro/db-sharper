@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using DbSharper.Core.Models;
 using DbSharper.Core.Sql;
+using MySqlConnector;
 
 namespace DbSharper.Core.Export;
 
@@ -19,6 +20,7 @@ public static class DataExporter
             byte[] bytes => $"0x{Convert.ToHexString(bytes)}",
             DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
             DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture),
+            MySqlDateTime mdt => SqlDialectHelper.FormatMySqlDateTimeValue(mdt),
             IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString() ?? string.Empty
         };

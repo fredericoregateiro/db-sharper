@@ -727,27 +727,56 @@
                         </Grid>
 
                         <TextBox Grid.Row="1"
+                                 x:Name="SchemaFilterBox"
                                  Classes="compact"
                                  Text="{Binding SchemaFilter}"
-                                 PlaceholderText="Filter tables or columns..." />
+                                 PlaceholderText="Filter tables or columns..."
+                                 KeyDown="OnSchemaFilterKeyDown">
+                            <TextBox.InnerRightContent>
+                                <Button Classes="schema-filter-clear-btn"
+                                        Content="✕"
+                                        Focusable="False"
+                                        IsVisible="{Binding HasSchemaFilter}"
+                                        Command="{Binding ClearSchemaFilterCommand}"
+                                        ToolTip.Tip="Clear filter (Esc)" />
+                            </TextBox.InnerRightContent>
+                        </TextBox>
 
-                        <TreeView Grid.Row="2"
-                                  x:Name="SchemaTreeView"
-                                  ItemsSource="{Binding SchemaTree}"
-                                  Background="Transparent"
-                                  DoubleTapped="OnSchemaTreeDoubleTapped">
-                            <TreeView.Styles>
-                                <Style Selector="TreeViewItem" x:DataType="vm:SchemaTreeNodeViewModel">
-                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
-                                </Style>
-                            </TreeView.Styles>
-                            <TreeView.ContextMenu>
+                        <ListBox Grid.Row="2"
+                                 x:Name="SchemaTreeView"
+                                 Classes="schema-tree"
+                                 ItemsSource="{Binding SchemaTree}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                 DoubleTapped="OnSchemaTreeDoubleTapped"
+                                 KeyDown="OnSchemaTreeKeyDown">
+                            <ListBox.ContextMenu>
                                 <ContextMenu x:Name="SchemaTreeContextMenu" Opening="OnSchemaTreeContextMenuOpening" />
-                            </TreeView.ContextMenu>
-                            <TreeView.ItemTemplate>
-                                <TreeDataTemplate x:DataType="vm:SchemaTreeNodeViewModel"
-                                                  ItemsSource="{Binding Children}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                            </ListBox.ContextMenu>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SchemaTreeNodeViewModel">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="5"
+                                                Margin="{Binding IndentMargin}"
+                                                VerticalAlignment="Center">
+                                        <Button Classes="tree-chevron-btn"
+                                                Focusable="False"
+                                                Click="OnSchemaChevronClick"
+                                                IsVisible="{Binding HasChildren}">
+                                            <Path Classes="tree-chevron"
+                                                  Classes.expanded="{Binding IsExpanded}"
+                                                  Width="8"
+                                                  Height="8"
+                                                  Stretch="Uniform"
+                                                  Stroke="{DynamicResource TextSecondaryBrush}"
+                                                  StrokeThickness="1.5"
+                                                  StrokeLineCap="Round"
+                                                  StrokeJoin="Round" />
+                                        </Button>
+                                        <Border Width="16"
+                                                Height="16"
+                                                IsVisible="{Binding !HasChildren}" />
                                         <TextBlock Text="{Binding IconGlyph}" FontSize="12" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Title}" FontSize="12.5" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Subtitle}"
@@ -755,9 +784,9 @@
                                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
-                                </TreeDataTemplate>
-                            </TreeView.ItemTemplate>
-                        </TreeView>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
                     </Grid>
                 </Grid>
             </Border>

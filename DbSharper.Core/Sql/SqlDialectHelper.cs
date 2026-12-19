@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using DbSharper.Core.Models;
+using MySqlConnector;
 
 namespace DbSharper.Core.Sql;
 
@@ -63,10 +64,58 @@ public static class SqlDialectHelper
                 };
             case Guid g:
                 return $"'{g}'";
+            case MySqlDateTime mdt:
+                return $"'{FormatMySqlDateTimeValue(mdt)}'";
+            case TimeSpan ts when engine is DatabaseEngine.MySql or DatabaseEngine.MariaDb:
+                return $"'{FormatMySqlTimeSpanValue(ts)}'";
             default:
                 var str = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
                 return QuoteStringLiteral(engine, str);
         }
+    }
+
+    public static string FormatMySqlDateTimeValue(MySqlDateTime value, bool dateOnly = false)
+    {
+        if (dateOnly)
+            return string.Create(CultureInfo.InvariantCulture, $"{value.Year:0000}-{value.Month:00}-{value.Day:00}");
+
+        if (value.Microsecond > 0)
+        {
+            var frac = value.Microsecond.ToString("000000", CultureInfo.InvariantCulture).TrimEnd('0');
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{value.Year:0000}-{value.Month:00}-{value.Day:00} {value.Hour:00}:{value.Minute:00}:{value.Second:00}.{frac}");
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{value.Year:0000}-{value.Month:00}-{value.Day:00} {value.Hour:00}:{value.Minute:00}:{value.Second:00}");
+    }
+
+    public static string FormatMySqlTimeSpanValue(TimeSpan value)
+    {
+        long totalTicks = value.Ticks;
+        bool negative = totalTicks < 0;
+        ulong absTicks = negative
+            ? (ulong)(-(totalTicks + 1)) + 1UL
+            : (ulong)totalTicks;
+
+        ulong totalSeconds = absTicks / (ulong)TimeSpan.TicksPerSecond;
+        ulong remTicks = absTicks % (ulong)TimeSpan.TicksPerSecond;
+        ulong microseconds = remTicks / 10UL;
+
+        ulong hours = totalSeconds / 3600UL;
+        ulong minutes = (totalSeconds % 3600UL) / 60UL;
+        ulong seconds = totalSeconds % 60UL;
+        var sign = negative ? "-" : string.Empty;
+
+        if (microseconds > 0)
+        {
+            var frac = microseconds.ToString("000000", CultureInfo.InvariantCulture).TrimEnd('0');
+            return string.Create(CultureInfo.InvariantCulture, $"{sign}{hours:00}:{minutes:00}:{seconds:00}.{frac}");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{sign}{hours:00}:{minutes:00}:{seconds:00}");
     }
 
     public static string QuoteStringLiteral(DatabaseEngine engine, string text)

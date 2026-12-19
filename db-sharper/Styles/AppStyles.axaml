@@ -421,4 +421,57 @@
     <Style Selector="Border.drag-handle:disabled">
         <Setter Property="Opacity" Value="0.3" />
     </Style>
+
+    <!-- Virtualized Flattened Schema Explorer Tree -->
+    <Style Selector="ListBox.schema-tree">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ListBox.schema-tree > ListBoxItem">
+        <Setter Property="Padding" Value="4,2" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Margin" Value="0,0.5" />
+    </Style>
+
+    <Style Selector="Button.tree-chevron-btn">
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.tree-chevron-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+
+    <Style Selector="Path.tree-chevron">
+        <Setter Property="Data" Value="M2.5,1 L6.5,5 L2.5,9" />
+    </Style>
+    <Style Selector="Path.tree-chevron.expanded">
+        <Setter Property="Data" Value="M1,2.5 L5,6.5 L9,2.5" />
+    </Style>
+
+    <Style Selector="Button.schema-filter-clear-btn">
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="MinHeight" Value="20" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.schema-filter-clear-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
 </Styles>

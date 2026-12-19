@@ -527,7 +527,7 @@ public partial class MainWindow : Window
 
         if (e.Source is Visual source)
         {
-            var container = source.FindAncestorOfType<TreeViewItem>(includeSelf: true);
+            var container = source.FindAncestorOfType<ListBoxItem>(includeSelf: true);
             if (container?.DataContext is SchemaTreeNodeViewModel node)
                 SchemaTreeView.SelectedItem = node;
         }
@@ -711,8 +711,108 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnSchemaChevronClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm
+            && (sender as Control)?.DataContext is SchemaTreeNodeViewModel node)
+        {
+            vm.ToggleSchemaNodeExpand(node);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSchemaFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        if (e.Key == Key.Escape)
+        {
+            if (!string.IsNullOrEmpty(vm.SchemaFilter))
+            {
+                vm.ClearSchemaFilterCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Down && vm.SchemaTree.Count > 0)
+        {
+            int targetIndex = vm.SchemaTree.Count > 1 && vm.SchemaTree[0].Kind == SchemaNodeKind.Schema ? 1 : 0;
+            var target = vm.SchemaTree[targetIndex];
+            SchemaTreeView.SelectedItem = target;
+            SchemaTreeView.ScrollIntoView(target);
+            SchemaTreeView.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private async void OnSchemaTreeKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm
+            || SchemaTreeView.SelectedItem is not SchemaTreeNodeViewModel node)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Right)
+        {
+            if (node.HasChildren && !node.IsExpanded)
+            {
+                vm.SetSchemaNodeExpanded(node, true);
+                e.Handled = true;
+            }
+            else if (node.HasChildren && node.IsExpanded)
+            {
+                int idx = vm.SchemaTree.IndexOf(node);
+                if (idx >= 0 && idx + 1 < vm.SchemaTree.Count)
+                {
+                    var next = vm.SchemaTree[idx + 1];
+                    SchemaTreeView.SelectedItem = next;
+                    SchemaTreeView.ScrollIntoView(next);
+                }
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Left)
+        {
+            if (node.HasChildren && node.IsExpanded)
+            {
+                vm.SetSchemaNodeExpanded(node, false);
+                e.Handled = true;
+            }
+            else if (node.Parent is not null)
+            {
+                SchemaTreeView.SelectedItem = node.Parent;
+                SchemaTreeView.ScrollIntoView(node.Parent);
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Enter)
+        {
+            if (node.Kind == SchemaNodeKind.Database && !string.IsNullOrWhiteSpace(node.SchemaName))
+            {
+                if (!string.Equals(node.SchemaName, vm.ActiveDatabase, StringComparison.OrdinalIgnoreCase))
+                    await vm.SwitchDatabaseAsync(node.SchemaName);
+                e.Handled = true;
+            }
+            else if (node.Kind is SchemaNodeKind.Table or SchemaNodeKind.View
+                && !string.IsNullOrWhiteSpace(node.TableName))
+            {
+                await vm.OpenTableInActiveOrNewTabAsync(node.SchemaName, node.TableName);
+                e.Handled = true;
+            }
+            else if (node.HasChildren)
+            {
+                vm.ToggleSchemaNodeExpand(node);
+                e.Handled = true;
+            }
+        }
+    }
+
     private async void OnSchemaTreeDoubleTapped(object? sender, TappedEventArgs e)
     {
+        if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+
         if (DataContext is MainWindowViewModel vm
             && SchemaTreeView.SelectedItem is SchemaTreeNodeViewModel node)
         {
@@ -725,6 +825,10 @@ public partial class MainWindow : Window
                 && !string.IsNullOrWhiteSpace(node.TableName))
             {
                 await vm.OpenTableInActiveOrNewTabAsync(node.SchemaName, node.TableName);
+            }
+            else if (node.HasChildren)
+            {
+                vm.ToggleSchemaNodeExpand(node);
             }
         }
     }

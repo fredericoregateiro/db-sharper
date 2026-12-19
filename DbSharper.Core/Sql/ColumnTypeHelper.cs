@@ -1,4 +1,5 @@
 using System.Numerics;
+using MySqlConnector;
 
 namespace DbSharper.Core.Sql;
 
@@ -166,6 +167,7 @@ public static class ColumnTypeHelper
             DateTimeOffset => "TIMESTAMPTZ",
             DateOnly => "DATE",
             TimeOnly => "TIME",
+            MySqlDateTime => "DATETIME",
             Guid => "UUID",
             byte[] => "BLOB",
             string => "TEXT",
@@ -191,6 +193,7 @@ public static class ColumnTypeHelper
         if (effective == typeof(DateTimeOffset)) return "TIMESTAMPTZ";
         if (effective == typeof(DateOnly)) return "DATE";
         if (effective == typeof(TimeOnly)) return "TIME";
+        if (effective == typeof(MySqlDateTime)) return "DATETIME";
         if (effective == typeof(Guid)) return "UUID";
         if (effective == typeof(byte[])) return "BLOB";
         if (effective == typeof(string)) return "TEXT";

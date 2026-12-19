@@ -390,7 +390,20 @@ public partial class SqlCodeEditor : UserControl
 
         public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
         {
-            textArea.Document.Replace(completionSegment, suggestion.InsertText);
+            if (insertionRequestEventArgs is TextInputEventArgs textInput && !string.IsNullOrEmpty(textInput.Text))
+            {
+                textArea.Document.Replace(completionSegment, suggestion.InsertText);
+                return;
+            }
+
+            var document = textArea.Document;
+            char? nextChar = completionSegment.EndOffset < document.TextLength
+                ? document.GetCharAt(completionSegment.EndOffset)
+                : null;
+
+            var insertion = SqlAutocompleteEngine.CreateCompletionInsertion(suggestion, nextChar);
+            document.Replace(completionSegment, insertion.Text);
+            textArea.Caret.Offset = Math.Clamp(completionSegment.Offset + insertion.CaretOffset, 0, document.TextLength);
         }
     }
 }

@@ -215,7 +215,6 @@ internal sealed class MySqlSession : IDatabaseSession
                     continue;
 
                 var tableType = r.IsDBNull(2) ? string.Empty : r.GetString(2);
-                var isView = tableType.Contains("VIEW", StringComparison.OrdinalIgnoreCase);
                 long? rows = r.IsDBNull(3) ? null : Convert.ToInt64(r.GetValue(3));
 
                 if (!schemaGroups.TryGetValue(sName, out var group))
@@ -224,6 +223,17 @@ internal sealed class MySqlSession : IDatabaseSession
                     schemaGroups[sName] = group;
                 }
 
+                if (tableType.Equals("SEQUENCE", StringComparison.OrdinalIgnoreCase))
+                {
+                    group.Sequences.Add(new SequenceInfo
+                    {
+                        Schema = sName,
+                        Name = tName
+                    });
+                    continue;
+                }
+
+                var isView = tableType.Contains("VIEW", StringComparison.OrdinalIgnoreCase);
                 var tbl = new TableInfo
                 {
                     Schema = sName,
@@ -336,6 +346,196 @@ internal sealed class MySqlSession : IDatabaseSession
             }
         }
 
+        // 5. Procedures & Functions (with parameters)
+        try
+        {
+            var paramLookup = new Dictionary<(string Schema, string SpecificName), List<string>>();
+            try
+            {
+                await using var paramCmd = _connection.CreateCommand();
+                paramCmd.CommandText = """
+                    SELECT SPECIFIC_SCHEMA, SPECIFIC_NAME, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER
+                    FROM information_schema.PARAMETERS
+                    WHERE SPECIFIC_SCHEMA = @db
+                      AND ORDINAL_POSITION > 0
+                    ORDER BY SPECIFIC_NAME, ORDINAL_POSITION;
+                    """;
+                paramCmd.Parameters.AddWithValue("@db", CurrentDatabase);
+                await using var pr = await paramCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await pr.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var pSchema = pr.IsDBNull(0) ? CurrentDatabase : pr.GetString(0);
+                    var pSpec = pr.IsDBNull(1) ? string.Empty : pr.GetString(1);
+                    if (string.IsNullOrEmpty(pSpec))
+                        continue;
+
+                    var mode = pr.IsDBNull(2) ? string.Empty : pr.GetString(2).Trim();
+                    var pName = pr.IsDBNull(3) ? string.Empty : pr.GetString(3).Trim();
+                    var dtd = pr.IsDBNull(4) ? string.Empty : pr.GetString(4).Trim();
+
+                    var parts = new List<string>(3);
+                    if (!string.IsNullOrEmpty(mode))
+                        parts.Add(mode);
+                    if (!string.IsNullOrEmpty(pName))
+                        parts.Add(pName);
+                    if (!string.IsNullOrEmpty(dtd))
+                        parts.Add(dtd);
+
+                    var key = (pSchema, pSpec);
+                    if (!paramLookup.TryGetValue(key, out var list))
+                    {
+                        list = [];
+                        paramLookup[key] = list;
+                    }
+                    list.Add(string.Join(' ', parts));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Parameter signatures are optional if access is restricted.
+            }
+
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE, DTD_IDENTIFIER, SPECIFIC_NAME
+                FROM information_schema.ROUTINES
+                WHERE ROUTINE_SCHEMA = @db
+                ORDER BY ROUTINE_TYPE, ROUTINE_NAME;
+                """;
+            cmd.Parameters.AddWithValue("@db", CurrentDatabase);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var rSchema = r.IsDBNull(0) ? CurrentDatabase : r.GetString(0);
+                var rName = r.IsDBNull(1) ? string.Empty : r.GetString(1);
+                if (string.IsNullOrEmpty(rName))
+                    continue;
+
+                var rType = r.IsDBNull(2) ? "PROCEDURE" : r.GetString(2);
+                var returnType = r.IsDBNull(3) ? null : r.GetString(3);
+                var specificName = r.IsDBNull(4) ? rName : r.GetString(4);
+
+                var args = paramLookup.TryGetValue((rSchema, specificName), out var paramList)
+                    ? string.Join(", ", paramList)
+                    : string.Empty;
+
+                if (!schemaGroups.TryGetValue(rSchema, out var group))
+                {
+                    group = new SchemaGroup { Name = rSchema };
+                    schemaGroups[rSchema] = group;
+                }
+
+                bool isFunction = rType.Equals("FUNCTION", StringComparison.OrdinalIgnoreCase);
+                var info = new RoutineInfo
+                {
+                    Schema = rSchema,
+                    Name = rName,
+                    Kind = isFunction ? RoutineKind.Function : RoutineKind.Procedure,
+                    Arguments = args,
+                    ReturnType = isFunction ? returnType : null,
+                    SpecificName = specificName
+                };
+
+                if (isFunction)
+                    group.Functions.Add(info);
+                else
+                    group.Procedures.Add(info);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ignore metadata permission errors on restricted accounts so tables/views still load.
+        }
+
+        // 6. Triggers
+        try
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT TRIGGER_SCHEMA, TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION
+                FROM information_schema.TRIGGERS
+                WHERE TRIGGER_SCHEMA = @db
+                ORDER BY TRIGGER_NAME;
+                """;
+            cmd.Parameters.AddWithValue("@db", CurrentDatabase);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var tSchema = r.IsDBNull(0) ? CurrentDatabase : r.GetString(0);
+                var tName = r.IsDBNull(1) ? string.Empty : r.GetString(1);
+                if (string.IsNullOrEmpty(tName))
+                    continue;
+
+                if (!schemaGroups.TryGetValue(tSchema, out var group))
+                {
+                    group = new SchemaGroup { Name = tSchema };
+                    schemaGroups[tSchema] = group;
+                }
+
+                group.Triggers.Add(new TriggerInfo
+                {
+                    Schema = tSchema,
+                    Name = tName,
+                    TableName = r.IsDBNull(2) ? string.Empty : r.GetString(2),
+                    Timing = r.IsDBNull(3) ? string.Empty : r.GetString(3),
+                    Event = r.IsDBNull(4) ? string.Empty : r.GetString(4)
+                });
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ignore metadata permission errors on restricted accounts so tables/views still load.
+        }
+
+        // 7. Events
+        try
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT EVENT_SCHEMA, EVENT_NAME, STATUS, EVENT_TYPE, INTERVAL_VALUE, INTERVAL_FIELD, EXECUTE_AT
+                FROM information_schema.EVENTS
+                WHERE EVENT_SCHEMA = @db
+                ORDER BY EVENT_NAME;
+                """;
+            cmd.Parameters.AddWithValue("@db", CurrentDatabase);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var eSchema = r.IsDBNull(0) ? CurrentDatabase : r.GetString(0);
+                var eName = r.IsDBNull(1) ? string.Empty : r.GetString(1);
+                if (string.IsNullOrEmpty(eName))
+                    continue;
+
+                var status = r.IsDBNull(2) ? string.Empty : r.GetString(2);
+                var eventType = r.IsDBNull(3) ? string.Empty : r.GetString(3);
+                var intervalVal = r.IsDBNull(4) ? null : r.GetValue(4)?.ToString();
+                var intervalField = r.IsDBNull(5) ? null : r.GetString(5);
+                var executeAt = r.IsDBNull(6) ? null : r.GetValue(6)?.ToString();
+
+                string? schedule = eventType.Equals("RECURRING", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(intervalVal)
+                    ? $"EVERY {intervalVal} {intervalField}".Trim()
+                    : (!string.IsNullOrWhiteSpace(executeAt) ? $"AT {executeAt}" : null);
+
+                if (!schemaGroups.TryGetValue(eSchema, out var group))
+                {
+                    group = new SchemaGroup { Name = eSchema };
+                    schemaGroups[eSchema] = group;
+                }
+
+                group.Events.Add(new EventInfo
+                {
+                    Schema = eSchema,
+                    Name = eName,
+                    Status = status,
+                    Schedule = schedule
+                });
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ignore metadata permission errors on restricted accounts so tables/views still load.
+        }
+
         if (schemaGroups.Count == 0)
             schemaGroups[CurrentDatabase] = new SchemaGroup { Name = CurrentDatabase };
 
@@ -346,6 +546,103 @@ internal sealed class MySqlSession : IDatabaseSession
         };
         _metadataCache.PopulateFromSchema(schema);
         return schema;
+    }
+
+    public async Task<string> GetObjectDdlAsync(SchemaObjectRef target, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        await EnsureOpenAsync(ct).ConfigureAwait(false);
+
+        var effectiveSchema = string.IsNullOrWhiteSpace(target.Schema) ? CurrentDatabase : target.Schema;
+        var qualified = SqlDialectHelper.QualifyTable(EffectiveEngine, effectiveSchema, target.Name);
+
+        switch (target.Kind)
+        {
+            case SchemaObjectKind.Table:
+            {
+                var sql = await ReadShowCreateColumnAsync($"SHOW CREATE TABLE {qualified};", columnIndex: 1, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"Table '{target.Name}' definition not found.");
+
+                return SqlDdlHelper.EnsureCreateTableIfNotExists(sql);
+            }
+
+            case SchemaObjectKind.View:
+            {
+                var sql = await ReadShowCreateColumnAsync($"SHOW CREATE VIEW {qualified};", columnIndex: 1, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"View '{target.Name}' definition not found.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(sql);
+            }
+
+            case SchemaObjectKind.Procedure:
+            {
+                var sql = await ReadShowCreateColumnAsync($"SHOW CREATE PROCEDURE {qualified};", columnIndex: 2, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"Insufficient privileges or unable to read definition for procedure '{target.Name}'.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(sql);
+            }
+
+            case SchemaObjectKind.Function:
+            {
+                var sql = await ReadShowCreateColumnAsync($"SHOW CREATE FUNCTION {qualified};", columnIndex: 2, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"Insufficient privileges or unable to read definition for function '{target.Name}'.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(sql);
+            }
+
+            case SchemaObjectKind.Trigger:
+            {
+                var sql = await ReadShowCreateColumnAsync($"SHOW CREATE TRIGGER {qualified};", columnIndex: 2, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"Insufficient privileges or unable to read definition for trigger '{target.Name}'.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(sql);
+            }
+
+            case SchemaObjectKind.Sequence:
+            {
+                string? sql = null;
+                try
+                {
+                    sql = await ReadShowCreateColumnAsync($"SHOW CREATE SEQUENCE {qualified};", columnIndex: 1, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    sql = await ReadShowCreateColumnAsync($"SHOW CREATE TABLE {qualified};", columnIndex: 1, ct).ConfigureAwait(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"Sequence '{target.Name}' definition not found.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(sql);
+            }
+
+            case SchemaObjectKind.Event:
+            {
+                var sql = await ReadShowCreateColumnAsync($"SHOW CREATE EVENT {qualified};", columnIndex: 3, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(sql))
+                    throw new InvalidOperationException($"Insufficient privileges or unable to read definition for event '{target.Name}'.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(sql);
+            }
+
+            default:
+                throw new NotSupportedException($"{EffectiveEngine} does not support DDL lookup for {target.Kind}.");
+        }
+    }
+
+    private async Task<string?> ReadShowCreateColumnAsync(string sql, int columnIndex, CancellationToken ct)
+    {
+        await using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (await r.ReadAsync(ct).ConfigureAwait(false) && r.FieldCount > columnIndex && !r.IsDBNull(columnIndex))
+            return r.GetString(columnIndex);
+        return null;
     }
 
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)

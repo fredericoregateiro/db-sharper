@@ -132,6 +132,9 @@ public sealed class ContextMenuRulesTests
         Assert.True(tableNode.ShowBrowseData);
         Assert.Equal("Browse Table Data", tableNode.BrowseDataLabel);
         Assert.True(tableNode.ShowSelectTop100);
+        Assert.Equal("View CREATE TABLE SQL", tableNode.ViewSqlLabel);
+        Assert.Equal("Copy CREATE TABLE SQL", tableNode.CopySqlLabel);
+        Assert.Equal("Copy Table Name", tableNode.CopyNameLabel);
         Assert.True(tableNode.ShowMaintenance);
         Assert.Equal(MaintenanceTargetScope.Table, tableNode.MaintenanceScope);
 
@@ -147,6 +150,9 @@ public sealed class ContextMenuRulesTests
         Assert.True(viewNode.ShowBrowseData);
         Assert.Equal("Browse View Data", viewNode.BrowseDataLabel);
         Assert.True(viewNode.ShowSelectTop100);
+        Assert.Equal("View CREATE VIEW SQL", viewNode.ViewSqlLabel);
+        Assert.Equal("Copy CREATE VIEW SQL", viewNode.CopySqlLabel);
+        Assert.Equal("Copy View Name", viewNode.CopyNameLabel);
         Assert.False(viewNode.ShowMaintenance);
 
         var columnNode = ContextMenuRules.BuildSchemaNodeMenuState(
@@ -173,6 +179,34 @@ public sealed class ContextMenuRulesTests
             accessMode: AccessMode.ReadWriteSafe);
 
         Assert.True(folderNode.CancelMenu);
+    }
+
+    [Theory]
+    [InlineData(SchemaContextNodeKind.Procedure, "Procedure")]
+    [InlineData(SchemaContextNodeKind.Function, "Function")]
+    [InlineData(SchemaContextNodeKind.Trigger, "Trigger")]
+    [InlineData(SchemaContextNodeKind.Sequence, "Sequence")]
+    [InlineData(SchemaContextNodeKind.Event, "Event")]
+    public void BuildSchemaNodeMenuState_NonTableObjects_ExposeViewCopySqlAndCopyName(
+        SchemaContextNodeKind kind,
+        string expectedLabel)
+    {
+        var state = ContextMenuRules.BuildSchemaNodeMenuState(
+            kind,
+            nodeSchemaName: "public",
+            nodeTableName: "my_object",
+            engine: DatabaseEngine.PostgreSql,
+            activeDatabase: "app_db",
+            supportsDatabaseSwitching: true,
+            accessMode: AccessMode.ReadOnly);
+
+        Assert.False(state.CancelMenu);
+        Assert.False(state.ShowBrowseData);
+        Assert.False(state.ShowSelectTop100);
+        Assert.False(state.ShowMaintenance);
+        Assert.Equal($"View {expectedLabel} SQL", state.ViewSqlLabel);
+        Assert.Equal($"Copy {expectedLabel} SQL", state.CopySqlLabel);
+        Assert.Equal($"Copy {expectedLabel} Name", state.CopyNameLabel);
     }
 
     [Fact]

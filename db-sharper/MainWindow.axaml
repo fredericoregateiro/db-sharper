@@ -796,7 +796,7 @@
                                  x:Name="SchemaFilterBox"
                                  Classes="compact"
                                  Text="{Binding SchemaFilter}"
-                                 PlaceholderText="Filter tables or columns..."
+                                 PlaceholderText="Filter tables, views, routines, columns..."
                                  KeyDown="OnSchemaFilterKeyDown">
                             <TextBox.InnerRightContent>
                                 <Button Classes="schema-filter-clear-btn"

@@ -618,6 +618,11 @@ public partial class MainWindow : Window
             SchemaNodeKind.Schema => SchemaContextNodeKind.Schema,
             SchemaNodeKind.Table => SchemaContextNodeKind.Table,
             SchemaNodeKind.View => SchemaContextNodeKind.View,
+            SchemaNodeKind.Procedure => SchemaContextNodeKind.Procedure,
+            SchemaNodeKind.Function => SchemaContextNodeKind.Function,
+            SchemaNodeKind.Trigger => SchemaContextNodeKind.Trigger,
+            SchemaNodeKind.Sequence => SchemaContextNodeKind.Sequence,
+            SchemaNodeKind.Event => SchemaContextNodeKind.Event,
             SchemaNodeKind.Column => SchemaContextNodeKind.Column,
             SchemaNodeKind.Index => SchemaContextNodeKind.Index,
             SchemaNodeKind.ForeignKey => SchemaContextNodeKind.ForeignKey,
@@ -627,7 +632,7 @@ public partial class MainWindow : Window
         var state = ContextMenuRules.BuildSchemaNodeMenuState(
             kind,
             node.SchemaName,
-            node.TableName,
+            node.TableName ?? node.ObjectName,
             vm.ActiveEffectiveEngine ?? vm.ActiveProfile.Engine,
             vm.ActiveDatabase,
             vm.SupportsDatabaseSwitching,
@@ -668,18 +673,6 @@ public partial class MainWindow : Window
         }
 
         var objectGroup = new List<object>();
-        if (!string.IsNullOrWhiteSpace(state.CopyNameLabel))
-        {
-            var textToCopy = node.Title;
-            objectGroup.Add(CreateMenuItem(state.CopyNameLabel, async () =>
-            {
-                if (vm.CopyTextToClipboardAsync is not null)
-                {
-                    await vm.CopyTextToClipboardAsync(textToCopy);
-                    vm.GlobalStatus = $"Copied '{textToCopy}' to clipboard";
-                }
-            }));
-        }
         if (state.ShowBrowseData && !string.IsNullOrWhiteSpace(node.TableName))
         {
             var schemaName = node.SchemaName;
@@ -702,6 +695,34 @@ public partial class MainWindow : Window
         }
         if (objectGroup.Count > 0)
             groups.Add(objectGroup);
+
+        var ddlAndCopyGroup = new List<object>();
+        if (!string.IsNullOrWhiteSpace(state.ViewSqlLabel))
+        {
+            ddlAndCopyGroup.Add(CreateMenuItem(
+                state.ViewSqlLabel,
+                async () => await vm.OpenObjectDdlInNewTabAsync(node)));
+        }
+        if (!string.IsNullOrWhiteSpace(state.CopySqlLabel))
+        {
+            ddlAndCopyGroup.Add(CreateMenuItem(
+                state.CopySqlLabel,
+                async () => await vm.CopyObjectDdlAsync(node)));
+        }
+        if (!string.IsNullOrWhiteSpace(state.CopyNameLabel))
+        {
+            var textToCopy = node.ObjectName ?? node.Title;
+            ddlAndCopyGroup.Add(CreateMenuItem(state.CopyNameLabel, async () =>
+            {
+                if (vm.CopyTextToClipboardAsync is not null)
+                {
+                    await vm.CopyTextToClipboardAsync(textToCopy);
+                    vm.GlobalStatus = $"Copied '{textToCopy}' to clipboard";
+                }
+            }));
+        }
+        if (ddlAndCopyGroup.Count > 0)
+            groups.Add(ddlAndCopyGroup);
 
         if (state.ShowMaintenance && activeConn is not null)
         {
@@ -805,7 +826,16 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.Down && vm.SchemaTree.Count > 0)
         {
-            int targetIndex = vm.SchemaTree.Count > 1 && vm.SchemaTree[0].Kind == SchemaNodeKind.Schema ? 1 : 0;
+            int targetIndex = 0;
+            for (int i = 0; i < vm.SchemaTree.Count; i++)
+            {
+                var k = vm.SchemaTree[i].Kind;
+                if (k != SchemaNodeKind.Schema && k != SchemaNodeKind.Folder)
+                {
+                    targetIndex = i;
+                    break;
+                }
+            }
             var target = vm.SchemaTree[targetIndex];
             SchemaTreeView.SelectedItem = target;
             SchemaTreeView.ScrollIntoView(target);
@@ -869,6 +899,15 @@ public partial class MainWindow : Window
                 await vm.OpenTableInActiveOrNewTabAsync(node.SchemaName, node.TableName);
                 e.Handled = true;
             }
+            else if (node.Kind is SchemaNodeKind.Procedure
+                or SchemaNodeKind.Function
+                or SchemaNodeKind.Trigger
+                or SchemaNodeKind.Sequence
+                or SchemaNodeKind.Event)
+            {
+                await vm.OpenObjectDdlInNewTabAsync(node);
+                e.Handled = true;
+            }
             else if (node.HasChildren)
             {
                 vm.ToggleSchemaNodeExpand(node);
@@ -894,6 +933,14 @@ public partial class MainWindow : Window
                 && !string.IsNullOrWhiteSpace(node.TableName))
             {
                 await vm.OpenTableInActiveOrNewTabAsync(node.SchemaName, node.TableName);
+            }
+            else if (node.Kind is SchemaNodeKind.Procedure
+                or SchemaNodeKind.Function
+                or SchemaNodeKind.Trigger
+                or SchemaNodeKind.Sequence
+                or SchemaNodeKind.Event)
+            {
+                await vm.OpenObjectDdlInNewTabAsync(node);
             }
             else if (node.HasChildren)
             {

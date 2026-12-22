@@ -186,6 +186,34 @@ internal sealed class SqliteSession : IDatabaseSession
             }
         }
 
+        var triggers = new List<TriggerInfo>();
+        await using (var trigCmd = _connection.CreateCommand())
+        {
+            trigCmd.CommandText = """
+                SELECT name, tbl_name, sql
+                FROM sqlite_master
+                WHERE type = 'trigger'
+                  AND name NOT LIKE 'sqlite_%'
+                ORDER BY name;
+                """;
+            await using var r = await trigCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var trigName = r.GetString(0);
+                var tableName = r.IsDBNull(1) ? string.Empty : r.GetString(1);
+                var trigSql = r.IsDBNull(2) ? null : r.GetString(2);
+                var (timing, ev) = SqlDdlHelper.ParseSqliteTriggerSummary(trigSql);
+                triggers.Add(new TriggerInfo
+                {
+                    Schema = "main",
+                    Name = trigName,
+                    TableName = tableName,
+                    Timing = timing,
+                    Event = ev
+                });
+            }
+        }
+
         var schema = new DatabaseSchema
         {
             DatabaseName = Path.GetFileName(Profile.FilePath),
@@ -194,12 +222,87 @@ internal sealed class SqliteSession : IDatabaseSession
                 new SchemaGroup
                 {
                     Name = "main",
-                    Tables = tables
+                    Tables = tables,
+                    Triggers = triggers
                 }
             ]
         };
         _metadataCache.PopulateFromSchema(schema);
         return schema;
+    }
+
+    public async Task<string> GetObjectDdlAsync(SchemaObjectRef target, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        switch (target.Kind)
+        {
+            case SchemaObjectKind.Table:
+            {
+                string? tableSql = null;
+                await using (var cmd = _connection.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+                    cmd.Parameters.AddWithValue("$name", target.Name);
+                    var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                    tableSql = scalar as string;
+                }
+
+                if (string.IsNullOrWhiteSpace(tableSql))
+                    throw new InvalidOperationException($"Table '{target.Name}' definition not found.");
+
+                var indexSqls = new List<string>();
+                await using (var idxCmd = _connection.CreateCommand())
+                {
+                    idxCmd.CommandText = """
+                        SELECT sql
+                        FROM sqlite_master
+                        WHERE type = 'index'
+                          AND tbl_name = $name
+                          AND sql IS NOT NULL
+                        ORDER BY name;
+                        """;
+                    idxCmd.Parameters.AddWithValue("$name", target.Name);
+                    await using var r = await idxCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        if (!r.IsDBNull(0))
+                            indexSqls.Add(r.GetString(0));
+                    }
+                }
+
+                return SqlDdlHelper.CombineTableDdlWithIndexes(tableSql, indexSqls);
+            }
+
+            case SchemaObjectKind.View:
+            {
+                await using var cmd = _connection.CreateCommand();
+                cmd.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = $name LIMIT 1;";
+                cmd.Parameters.AddWithValue("$name", target.Name);
+                var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                var viewSql = scalar as string;
+                if (string.IsNullOrWhiteSpace(viewSql))
+                    throw new InvalidOperationException($"View '{target.Name}' definition not found.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(viewSql);
+            }
+
+            case SchemaObjectKind.Trigger:
+            {
+                await using var cmd = _connection.CreateCommand();
+                cmd.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = $name LIMIT 1;";
+                cmd.Parameters.AddWithValue("$name", target.Name);
+                var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                var trigSql = scalar as string;
+                if (string.IsNullOrWhiteSpace(trigSql))
+                    throw new InvalidOperationException($"Trigger '{target.Name}' definition not found.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(trigSql);
+            }
+
+            default:
+                throw new NotSupportedException($"SQLite does not support DDL lookup for {target.Kind}.");
+        }
     }
 
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)

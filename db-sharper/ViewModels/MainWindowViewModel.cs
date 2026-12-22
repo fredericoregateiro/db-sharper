@@ -1674,6 +1674,45 @@ public partial class MainWindowViewModel : ObservableObject
         NotifyTabSqlChanged(tab);
     }
 
+    public async Task OpenObjectDdlInNewTabAsync(SchemaTreeNodeViewModel? node)
+    {
+        if (ActiveSession is null || node?.ToSchemaObjectRef() is not { } target)
+            return;
+
+        GlobalStatus = $"Loading SQL for {target.Name}...";
+        try
+        {
+            var ddl = await ActiveSession.GetObjectDdlAsync(target);
+            var tab = new QueryTabViewModel(this, $"DDL {target.Name}", ddl);
+            Tabs.Add(tab);
+            ActiveTab = tab;
+            NotifyTabSqlChanged(tab);
+            GlobalStatus = $"Loaded SQL for {target.Name}";
+        }
+        catch (Exception ex)
+        {
+            GlobalStatus = $"Failed to load SQL for '{target.Name}': {ex.Message}";
+        }
+    }
+
+    public async Task CopyObjectDdlAsync(SchemaTreeNodeViewModel? node)
+    {
+        if (ActiveSession is null || CopyTextToClipboardAsync is null || node?.ToSchemaObjectRef() is not { } target)
+            return;
+
+        GlobalStatus = $"Loading SQL for {target.Name}...";
+        try
+        {
+            var ddl = await ActiveSession.GetObjectDdlAsync(target);
+            await CopyTextToClipboardAsync(ddl);
+            GlobalStatus = $"Copied SQL for '{target.Name}' to clipboard";
+        }
+        catch (Exception ex)
+        {
+            GlobalStatus = $"Failed to copy SQL for '{target.Name}': {ex.Message}";
+        }
+    }
+
     public void LoadHistoryEntry(QueryHistoryEntry? entry)
     {
         if (entry is null)
@@ -1864,7 +1903,7 @@ public partial class MainWindowViewModel : ObservableObject
         string filter)
     {
         var result = index.Search(filter);
-        var rows = new List<SchemaTreeNodeViewModel>(result.TotalMatchedTables + result.Groups.Count);
+        var rows = new List<SchemaTreeNodeViewModel>(result.TotalMatchedObjects + (result.Groups.Count * 4));
 
         for (int g = 0; g < result.Groups.Count; g++)
         {
@@ -1876,7 +1915,7 @@ public partial class MainWindowViewModel : ObservableObject
             {
                 Title = schema.Name,
                 Subtitle = result.IsFiltered
-                    ? $"{matches.Count} of {schema.Tables.Length} objects"
+                    ? $"{group.TotalMatchCount} of {schema.TotalObjectCount} objects"
                     : schema.ObjectsSubtitle,
                 IconGlyph = "📁",
                 Kind = SchemaNodeKind.Schema,
@@ -1885,54 +1924,220 @@ public partial class MainWindowViewModel : ObservableObject
                 IsExpanded = true
             };
 
-            var tableNodes = new List<SchemaTreeNodeViewModel>(matches.Count);
+            List<TableSearchMatch>? tableMatches = null;
+            List<TableSearchMatch>? viewMatches = null;
             for (int m = 0; m < matches.Count; m++)
             {
                 var match = matches[m];
-                var tbl = match.Table;
-                bool hasMatchingCols = match.MatchingColumns.Count > 0;
-                bool autoExpand = result.IsFiltered
-                    && hasMatchingCols
-                    && (!match.MatchedByTableName
-                        || filter.Length >= 2
-                        || result.TotalMatchedTables <= AutoExpandMaxMatchedTables);
-
-                var tblNode = new SchemaTreeNodeViewModel
+                if (match.Table.IsView)
                 {
-                    Title = tbl.Name,
-                    Subtitle = tbl.Subtitle,
-                    IconGlyph = tbl.IconGlyph,
-                    Kind = tbl.IsView ? SchemaNodeKind.View : SchemaNodeKind.Table,
-                    SchemaName = schema.Name,
-                    TableName = tbl.Name,
-                    Depth = 1,
-                    Parent = schemaNode,
-                    IsExpanded = autoExpand
-                };
-
-                if (tbl.HasDetails)
-                {
-                    if (autoExpand)
-                    {
-                        tblNode.SetChildren(BuildTableDetailFolders(tbl, tblNode, match.MatchingColumns, expandColumns: true));
-                    }
-                    else
-                    {
-                        var capturedTable = tbl;
-                        var capturedTableNode = tblNode;
-                        tblNode.SetLazyChildren(() => BuildTableDetailFolders(capturedTable, capturedTableNode, matchingColumns: null, expandColumns: false));
-                    }
+                    viewMatches ??= new List<TableSearchMatch>(matches.Count);
+                    viewMatches.Add(match);
                 }
-
-                tableNodes.Add(tblNode);
+                else
+                {
+                    tableMatches ??= new List<TableSearchMatch>(matches.Count);
+                    tableMatches.Add(match);
+                }
             }
 
-            schemaNode.SetChildren(tableNodes);
+            var categoryFolders = new List<SchemaTreeNodeViewModel>(7);
+
+            if (tableMatches is { Count: > 0 })
+            {
+                var tablesFolder = new SchemaTreeNodeViewModel
+                {
+                    Title = $"Tables ({tableMatches.Count})",
+                    IconGlyph = "▦",
+                    Kind = SchemaNodeKind.Folder,
+                    SchemaName = schema.Name,
+                    Depth = 1,
+                    Parent = schemaNode,
+                    IsExpanded = true
+                };
+                tablesFolder.SetChildren(BuildTableOrViewNodes(tableMatches, schema.Name, tablesFolder, result, filter));
+                categoryFolders.Add(tablesFolder);
+            }
+
+            if (viewMatches is { Count: > 0 })
+            {
+                var viewsFolder = new SchemaTreeNodeViewModel
+                {
+                    Title = $"Views ({viewMatches.Count})",
+                    IconGlyph = "👁",
+                    Kind = SchemaNodeKind.Folder,
+                    SchemaName = schema.Name,
+                    Depth = 1,
+                    Parent = schemaNode,
+                    IsExpanded = result.IsFiltered
+                };
+                viewsFolder.SetChildren(BuildTableOrViewNodes(viewMatches, schema.Name, viewsFolder, result, filter));
+                categoryFolders.Add(viewsFolder);
+            }
+
+            if (group.ProcedureMatches.Count > 0)
+            {
+                categoryFolders.Add(BuildObjectCategoryFolder(
+                    "Procedures",
+                    "⚙",
+                    SchemaNodeKind.Procedure,
+                    group.ProcedureMatches,
+                    schema.Name,
+                    schemaNode,
+                    result.IsFiltered));
+            }
+
+            if (group.FunctionMatches.Count > 0)
+            {
+                categoryFolders.Add(BuildObjectCategoryFolder(
+                    "Functions",
+                    "ƒ",
+                    SchemaNodeKind.Function,
+                    group.FunctionMatches,
+                    schema.Name,
+                    schemaNode,
+                    result.IsFiltered));
+            }
+
+            if (group.TriggerMatches.Count > 0)
+            {
+                categoryFolders.Add(BuildObjectCategoryFolder(
+                    "Triggers",
+                    "⚡",
+                    SchemaNodeKind.Trigger,
+                    group.TriggerMatches,
+                    schema.Name,
+                    schemaNode,
+                    result.IsFiltered));
+            }
+
+            if (group.SequenceMatches.Count > 0)
+            {
+                categoryFolders.Add(BuildObjectCategoryFolder(
+                    "Sequences",
+                    "#",
+                    SchemaNodeKind.Sequence,
+                    group.SequenceMatches,
+                    schema.Name,
+                    schemaNode,
+                    result.IsFiltered));
+            }
+
+            if (group.EventMatches.Count > 0)
+            {
+                categoryFolders.Add(BuildObjectCategoryFolder(
+                    "Events",
+                    "🕒",
+                    SchemaNodeKind.Event,
+                    group.EventMatches,
+                    schema.Name,
+                    schemaNode,
+                    result.IsFiltered));
+            }
+
+            schemaNode.SetChildren(categoryFolders);
             rows.Add(schemaNode);
             AppendVisibleDescendants(schemaNode, rows);
         }
 
         return rows;
+    }
+
+    private static List<SchemaTreeNodeViewModel> BuildTableOrViewNodes(
+        List<TableSearchMatch> matches,
+        string schemaName,
+        SchemaTreeNodeViewModel parentFolder,
+        SchemaSearchResult result,
+        string filter)
+    {
+        var nodes = new List<SchemaTreeNodeViewModel>(matches.Count);
+        for (int m = 0; m < matches.Count; m++)
+        {
+            var match = matches[m];
+            var tbl = match.Table;
+            bool hasMatchingCols = match.MatchingColumns.Count > 0;
+            bool autoExpand = result.IsFiltered
+                && hasMatchingCols
+                && (!match.MatchedByTableName
+                    || filter.Length >= 2
+                    || result.TotalMatchedTables <= AutoExpandMaxMatchedTables);
+
+            var tblNode = new SchemaTreeNodeViewModel
+            {
+                Title = tbl.Name,
+                Subtitle = tbl.Subtitle,
+                IconGlyph = tbl.IconGlyph,
+                Kind = tbl.IsView ? SchemaNodeKind.View : SchemaNodeKind.Table,
+                SchemaName = schemaName,
+                TableName = tbl.Name,
+                ObjectName = tbl.Name,
+                IsMaterializedView = tbl.Table.IsMaterializedView,
+                Depth = parentFolder.Depth + 1,
+                Parent = parentFolder,
+                IsExpanded = autoExpand
+            };
+
+            if (tbl.HasDetails)
+            {
+                if (autoExpand)
+                {
+                    tblNode.SetChildren(BuildTableDetailFolders(tbl, tblNode, match.MatchingColumns, expandColumns: true));
+                }
+                else
+                {
+                    var capturedTable = tbl;
+                    var capturedTableNode = tblNode;
+                    tblNode.SetLazyChildren(() => BuildTableDetailFolders(capturedTable, capturedTableNode, matchingColumns: null, expandColumns: false));
+                }
+            }
+
+            nodes.Add(tblNode);
+        }
+
+        return nodes;
+    }
+
+    private static SchemaTreeNodeViewModel BuildObjectCategoryFolder(
+        string title,
+        string glyph,
+        SchemaNodeKind itemKind,
+        IReadOnlyList<ObjectSearchMatch> matches,
+        string schemaName,
+        SchemaTreeNodeViewModel schemaNode,
+        bool isFiltered)
+    {
+        var folder = new SchemaTreeNodeViewModel
+        {
+            Title = $"{title} ({matches.Count})",
+            IconGlyph = glyph,
+            Kind = SchemaNodeKind.Folder,
+            SchemaName = schemaName,
+            Depth = 1,
+            Parent = schemaNode,
+            IsExpanded = isFiltered
+        };
+
+        var children = new List<SchemaTreeNodeViewModel>(matches.Count);
+        for (int i = 0; i < matches.Count; i++)
+        {
+            var obj = matches[i].Object;
+            children.Add(new SchemaTreeNodeViewModel
+            {
+                Title = obj.Name,
+                Subtitle = obj.Subtitle,
+                IconGlyph = obj.IconGlyph,
+                Kind = itemKind,
+                SchemaName = obj.SchemaName,
+                TableName = obj.ParentTableName,
+                ObjectName = obj.Name,
+                SpecificIdentifier = obj.SpecificIdentifier,
+                Depth = folder.Depth + 1,
+                Parent = folder
+            });
+        }
+
+        folder.SetChildren(children);
+        return folder;
     }
 
     private static void AppendVisibleDescendants(
@@ -2000,6 +2205,9 @@ public partial class MainWindowViewModel : ObservableObject
         int colCount = showOnlyMatchingCols ? matchingColumns!.Count : indexedTable.Columns.Length;
         var colNodes = new List<SchemaTreeNodeViewModel>(colCount);
 
+        int folderDepth = tableNode.Depth + 1;
+        int leafDepth = tableNode.Depth + 2;
+
         var colsFolder = new SchemaTreeNodeViewModel
         {
             Title = showOnlyMatchingCols
@@ -2007,7 +2215,7 @@ public partial class MainWindowViewModel : ObservableObject
                 : $"Columns ({indexedTable.Columns.Length})",
             IconGlyph = "▤",
             Kind = SchemaNodeKind.Folder,
-            Depth = 2,
+            Depth = folderDepth,
             Parent = tableNode,
             IsExpanded = expandColumns
         };
@@ -2025,7 +2233,7 @@ public partial class MainWindowViewModel : ObservableObject
                     Kind = SchemaNodeKind.Column,
                     SchemaName = indexedTable.SchemaName,
                     TableName = indexedTable.Name,
-                    Depth = 3,
+                    Depth = leafDepth,
                     Parent = colsFolder
                 });
             }
@@ -2043,7 +2251,7 @@ public partial class MainWindowViewModel : ObservableObject
                     Kind = SchemaNodeKind.Column,
                     SchemaName = indexedTable.SchemaName,
                     TableName = indexedTable.Name,
-                    Depth = 3,
+                    Depth = leafDepth,
                     Parent = colsFolder
                 });
             }
@@ -2059,7 +2267,7 @@ public partial class MainWindowViewModel : ObservableObject
                 Title = $"Indexes ({tbl.Indexes.Count})",
                 IconGlyph = "⚡",
                 Kind = SchemaNodeKind.Folder,
-                Depth = 2,
+                Depth = folderDepth,
                 Parent = tableNode
             };
 
@@ -2077,7 +2285,7 @@ public partial class MainWindowViewModel : ObservableObject
                         Subtitle = $"{(idx.IsUnique ? "UNIQUE " : "")}({string.Join(", ", idx.Columns)})",
                         IconGlyph = "•",
                         Kind = SchemaNodeKind.Index,
-                        Depth = 3,
+                        Depth = leafDepth,
                         Parent = capturedIdxFolder
                     });
                 }
@@ -2095,7 +2303,7 @@ public partial class MainWindowViewModel : ObservableObject
                 Title = $"Foreign Keys ({tbl.ForeignKeys.Count})",
                 IconGlyph = "🔗",
                 Kind = SchemaNodeKind.Folder,
-                Depth = 2,
+                Depth = folderDepth,
                 Parent = tableNode
             };
 
@@ -2113,7 +2321,7 @@ public partial class MainWindowViewModel : ObservableObject
                         Subtitle = $"→ {fk.ReferencedTable}.{fk.ReferencedColumn}",
                         IconGlyph = "↗",
                         Kind = SchemaNodeKind.ForeignKey,
-                        Depth = 3,
+                        Depth = leafDepth,
                         Parent = capturedFkFolder
                     });
                 }

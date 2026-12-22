@@ -8,6 +8,11 @@ public enum SchemaContextNodeKind
     Schema,
     Table,
     View,
+    Procedure,
+    Function,
+    Trigger,
+    Sequence,
+    Event,
     Column,
     Index,
     ForeignKey,
@@ -40,7 +45,9 @@ public sealed record SchemaContextMenuState(
     bool IsReadOnly,
     MaintenanceTargetScope? MaintenanceScope,
     string? MaintenanceTargetDatabase,
-    IReadOnlyList<MaintenanceOperationDescriptor> MaintenanceOperations)
+    IReadOnlyList<MaintenanceOperationDescriptor> MaintenanceOperations,
+    string? ViewSqlLabel = null,
+    string? CopySqlLabel = null)
 {
     public bool ShowMaintenance => MaintenanceOperations.Count > 0;
 }
@@ -177,11 +184,13 @@ public static class ContextMenuRules
                     ShowBrowseData: hasTable,
                     BrowseDataLabel: "Browse Table Data",
                     ShowSelectTop100: hasTable,
-                    CopyNameLabel: null,
+                    CopyNameLabel: hasTable ? "Copy Table Name" : null,
                     IsReadOnly: isReadOnly,
                     MaintenanceScope: canRunTableMaintenance ? MaintenanceTargetScope.Table : null,
                     MaintenanceTargetDatabase: targetDb,
-                    MaintenanceOperations: ops);
+                    MaintenanceOperations: ops,
+                    ViewSqlLabel: hasTable ? "View CREATE TABLE SQL" : null,
+                    CopySqlLabel: hasTable ? "Copy CREATE TABLE SQL" : null);
             }
 
             case SchemaContextNodeKind.View:
@@ -195,12 +204,29 @@ public static class ContextMenuRules
                     ShowBrowseData: hasTable,
                     BrowseDataLabel: "Browse View Data",
                     ShowSelectTop100: hasTable,
-                    CopyNameLabel: null,
+                    CopyNameLabel: hasTable ? "Copy View Name" : null,
                     IsReadOnly: isReadOnly,
                     MaintenanceScope: null,
                     MaintenanceTargetDatabase: null,
-                    MaintenanceOperations: []);
+                    MaintenanceOperations: [],
+                    ViewSqlLabel: hasTable ? "View CREATE VIEW SQL" : null,
+                    CopySqlLabel: hasTable ? "Copy CREATE VIEW SQL" : null);
             }
+
+            case SchemaContextNodeKind.Procedure:
+                return BuildDdlObjectMenuState(nodeTableName, "Procedure", isReadOnly);
+
+            case SchemaContextNodeKind.Function:
+                return BuildDdlObjectMenuState(nodeTableName, "Function", isReadOnly);
+
+            case SchemaContextNodeKind.Trigger:
+                return BuildDdlObjectMenuState(nodeTableName, "Trigger", isReadOnly);
+
+            case SchemaContextNodeKind.Sequence:
+                return BuildDdlObjectMenuState(nodeTableName, "Sequence", isReadOnly);
+
+            case SchemaContextNodeKind.Event:
+                return BuildDdlObjectMenuState(nodeTableName, "Event", isReadOnly);
 
             case SchemaContextNodeKind.Column:
             {
@@ -265,6 +291,29 @@ public static class ContextMenuRules
                     MaintenanceTargetDatabase: null,
                     MaintenanceOperations: []);
         }
+    }
+
+    private static SchemaContextMenuState BuildDdlObjectMenuState(
+        string? objectName,
+        string typeLabel,
+        bool isReadOnly)
+    {
+        bool hasName = !string.IsNullOrWhiteSpace(objectName);
+        return new SchemaContextMenuState(
+            CancelMenu: !hasName,
+            ShowConnectToDatabase: false,
+            ShowRefreshSchema: false,
+            ShowDatabaseTransferActions: false,
+            ShowBrowseData: false,
+            BrowseDataLabel: "Browse Table Data",
+            ShowSelectTop100: false,
+            CopyNameLabel: hasName ? $"Copy {typeLabel} Name" : null,
+            IsReadOnly: isReadOnly,
+            MaintenanceScope: null,
+            MaintenanceTargetDatabase: null,
+            MaintenanceOperations: [],
+            ViewSqlLabel: hasName ? $"View {typeLabel} SQL" : null,
+            CopySqlLabel: hasName ? $"Copy {typeLabel} SQL" : null);
     }
 
     public static bool IsOperationEnabled(MaintenanceOperationDescriptor op, bool isReadOnly) =>

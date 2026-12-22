@@ -127,6 +127,7 @@ internal sealed class PostgresSession : IDatabaseSession
                     n.nspname AS schema_name,
                     c.relname AS table_name,
                     c.relkind = 'v' OR c.relkind = 'm' AS is_view,
+                    c.relkind = 'm' AS is_matview,
                     CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint ELSE NULL END AS est_rows
                 FROM pg_catalog.pg_class c
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -141,19 +142,16 @@ internal sealed class PostgresSession : IDatabaseSession
                 var sName = r.GetString(0);
                 var tName = r.GetString(1);
                 var isView = r.GetBoolean(2);
-                long? est = r.IsDBNull(3) ? null : r.GetInt64(3);
+                var isMatView = r.GetBoolean(3);
+                long? est = r.IsDBNull(4) ? null : r.GetInt64(4);
 
-                if (!schemaGroups.TryGetValue(sName, out var group))
-                {
-                    group = new SchemaGroup { Name = sName };
-                    schemaGroups[sName] = group;
-                }
-
+                var group = GetOrCreateGroup(schemaGroups, sName);
                 var tbl = new TableInfo
                 {
                     Schema = sName,
                     Name = tName,
                     IsView = isView,
+                    IsMaterializedView = isMatView,
                     EstimatedRowCount = est
                 };
                 group.Tables.Add(tbl);
@@ -289,6 +287,146 @@ internal sealed class PostgresSession : IDatabaseSession
             }
         }
 
+        // 6. Procedures & Functions
+        try
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT
+                    n.nspname AS schema_name,
+                    p.proname AS routine_name,
+                    p.prokind::text AS prokind,
+                    pg_catalog.pg_get_function_identity_arguments(p.oid) AS args,
+                    CASE WHEN p.prokind = 'p' THEN NULL ELSE pg_catalog.pg_get_function_result(p.oid) END AS return_type,
+                    l.lanname AS language_name,
+                    p.oid::text AS oid_text
+                FROM pg_catalog.pg_proc p
+                JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+                WHERE p.prokind IN ('f', 'p', 'w')
+                  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                  AND n.nspname NOT LIKE 'pg_toast%'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM pg_catalog.pg_depend d
+                      WHERE d.objid = p.oid
+                        AND d.deptype = 'e'
+                  )
+                ORDER BY n.nspname, p.proname, args;
+                """;
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var sName = r.GetString(0);
+                var rName = r.GetString(1);
+                var prokind = r.IsDBNull(2) ? "f" : r.GetString(2);
+                var args = r.IsDBNull(3) ? string.Empty : r.GetString(3);
+                var returnType = r.IsDBNull(4) ? null : r.GetString(4);
+                var language = r.IsDBNull(5) ? null : r.GetString(5);
+                var oidText = r.IsDBNull(6) ? null : r.GetString(6);
+
+                var group = GetOrCreateGroup(schemaGroups, sName);
+                bool isProcedure = string.Equals(prokind, "p", StringComparison.OrdinalIgnoreCase);
+                var info = new RoutineInfo
+                {
+                    Schema = sName,
+                    Name = rName,
+                    Kind = isProcedure ? RoutineKind.Procedure : RoutineKind.Function,
+                    Arguments = args,
+                    ReturnType = returnType,
+                    Language = language,
+                    SpecificName = oidText
+                };
+
+                if (isProcedure)
+                    group.Procedures.Add(info);
+                else
+                    group.Functions.Add(info);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ignore metadata permission errors on restricted accounts so tables/views still load.
+        }
+
+        // 7. Triggers
+        try
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT
+                    n.nspname AS schema_name,
+                    tg.tgname AS trigger_name,
+                    c.relname AS table_name,
+                    tg.tgtype AS tgtype,
+                    tg.oid::text AS oid_text
+                FROM pg_catalog.pg_trigger tg
+                JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE NOT tg.tgisinternal
+                  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                  AND n.nspname NOT LIKE 'pg_toast%'
+                ORDER BY n.nspname, tg.tgname, c.relname;
+                """;
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var sName = r.GetString(0);
+                var tgName = r.GetString(1);
+                var tableName = r.GetString(2);
+                int tgType = r.GetInt32(3);
+                var oidText = r.IsDBNull(4) ? null : r.GetString(4);
+
+                var (timing, ev) = DecodePostgresTriggerType(tgType);
+                var group = GetOrCreateGroup(schemaGroups, sName);
+                group.Triggers.Add(new TriggerInfo
+                {
+                    Schema = sName,
+                    Name = tgName,
+                    TableName = tableName,
+                    Timing = timing,
+                    Event = ev,
+                    SpecificName = oidText
+                });
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ignore metadata permission errors on restricted accounts so tables/views still load.
+        }
+
+        // 8. Sequences
+        try
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT schemaname, sequencename, data_type
+                FROM pg_catalog.pg_sequences
+                WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+                  AND schemaname NOT LIKE 'pg_toast%'
+                ORDER BY schemaname, sequencename;
+                """;
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var sName = r.GetString(0);
+                var seqName = r.GetString(1);
+                var dataType = r.IsDBNull(2) ? null : r.GetString(2);
+
+                var group = GetOrCreateGroup(schemaGroups, sName);
+                group.Sequences.Add(new SequenceInfo
+                {
+                    Schema = sName,
+                    Name = seqName,
+                    DataType = dataType
+                });
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ignore metadata permission errors on restricted accounts so tables/views still load.
+        }
+
         var schema = new DatabaseSchema
         {
             DatabaseName = CurrentDatabase,
@@ -296,6 +434,302 @@ internal sealed class PostgresSession : IDatabaseSession
         };
         _metadataCache.PopulateFromSchema(schema);
         return schema;
+    }
+
+    private static SchemaGroup GetOrCreateGroup(Dictionary<string, SchemaGroup> map, string schemaName)
+    {
+        if (!map.TryGetValue(schemaName, out var group))
+        {
+            group = new SchemaGroup { Name = schemaName };
+            map[schemaName] = group;
+        }
+        return group;
+    }
+
+    private static (string Timing, string Event) DecodePostgresTriggerType(int tgType)
+    {
+        string timing = (tgType & 2) != 0
+            ? "BEFORE"
+            : (tgType & 64) != 0
+                ? "INSTEAD OF"
+                : "AFTER";
+
+        var events = new List<string>(4);
+        if ((tgType & 4) != 0) events.Add("INSERT");
+        if ((tgType & 8) != 0) events.Add("DELETE");
+        if ((tgType & 16) != 0) events.Add("UPDATE");
+        if ((tgType & 32) != 0) events.Add("TRUNCATE");
+
+        return (timing, string.Join("/", events));
+    }
+
+    public async Task<string> GetObjectDdlAsync(SchemaObjectRef target, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        var effectiveSchema = string.IsNullOrWhiteSpace(target.Schema) ? "public" : target.Schema;
+        var qualified = SqlDialectHelper.QualifyTable(DatabaseEngine.PostgreSql, effectiveSchema, target.Name);
+
+        switch (target.Kind)
+        {
+            case SchemaObjectKind.Table:
+            {
+                uint? oid = null;
+                string? partitionKey = null;
+
+                await using (var cmd = _connection.CreateCommand())
+                {
+                    cmd.CommandText = """
+                        SELECT c.oid, CASE WHEN c.relkind = 'p' THEN pg_catalog.pg_get_partkeydef(c.oid) ELSE NULL END
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = @s
+                          AND c.relname = @t
+                          AND c.relkind IN ('r', 'p')
+                        LIMIT 1;
+                        """;
+                    cmd.Parameters.AddWithValue("s", effectiveSchema);
+                    cmd.Parameters.AddWithValue("t", target.Name);
+                    await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    if (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        oid = Convert.ToUInt32(r.GetValue(0));
+                        partitionKey = r.IsDBNull(1) ? null : r.GetString(1);
+                    }
+                }
+
+                if (!oid.HasValue)
+                    throw new InvalidOperationException($"Table '{effectiveSchema}.{target.Name}' definition not found.");
+
+                var cols = new List<PostgresColumnDdlSpec>();
+                await using (var colCmd = _connection.CreateCommand())
+                {
+                    colCmd.CommandText = """
+                        SELECT
+                            a.attname,
+                            pg_catalog.format_type(a.atttypid, a.atttypmod) AS type_sql,
+                            a.attnotnull,
+                            pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS default_expr,
+                            a.attidentity::text,
+                            a.attgenerated::text
+                        FROM pg_catalog.pg_attribute a
+                        LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+                        WHERE a.attrelid = @oid
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                        ORDER BY a.attnum;
+                        """;
+                    colCmd.Parameters.Add(new NpgsqlParameter("oid", NpgsqlTypes.NpgsqlDbType.Oid) { Value = oid.Value });
+                    await using var r = await colCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        var identityStr = r.IsDBNull(4) ? string.Empty : r.GetString(4);
+                        var generatedStr = r.IsDBNull(5) ? string.Empty : r.GetString(5);
+                        cols.Add(new PostgresColumnDdlSpec(
+                            r.GetString(0),
+                            r.GetString(1),
+                            r.GetBoolean(2),
+                            r.IsDBNull(3) ? null : r.GetString(3),
+                            identityStr.Length > 0 ? identityStr[0] : '\0',
+                            generatedStr.Length > 0 ? generatedStr[0] : '\0'));
+                    }
+                }
+
+                var constraints = new List<string>();
+                await using (var conCmd = _connection.CreateCommand())
+                {
+                    conCmd.CommandText = """
+                        SELECT conname, contype::text, pg_catalog.pg_get_constraintdef(oid, true)
+                        FROM pg_catalog.pg_constraint
+                        WHERE conrelid = @oid
+                          AND contype IN ('p', 'u', 'c', 'f')
+                        ORDER BY CASE contype WHEN 'p' THEN 1 WHEN 'u' THEN 2 WHEN 'c' THEN 3 ELSE 4 END, conname;
+                        """;
+                    conCmd.Parameters.Add(new NpgsqlParameter("oid", NpgsqlTypes.NpgsqlDbType.Oid) { Value = oid.Value });
+                    await using var r = await conCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        var conName = SqlDialectHelper.QuoteIdentifier(DatabaseEngine.PostgreSql, r.GetString(0));
+                        var conDef = r.GetString(2);
+                        constraints.Add($"CONSTRAINT {conName} {conDef}");
+                    }
+                }
+
+                var secondaryIndexes = new List<string>();
+                await using (var idxCmd = _connection.CreateCommand())
+                {
+                    idxCmd.CommandText = """
+                        SELECT pg_catalog.pg_get_indexdef(ix.indexrelid)
+                        FROM pg_catalog.pg_index ix
+                        LEFT JOIN pg_catalog.pg_constraint c ON c.conindid = ix.indexrelid
+                        WHERE ix.indrelid = @oid
+                          AND c.oid IS NULL
+                        ORDER BY ix.indexrelid;
+                        """;
+                    idxCmd.Parameters.Add(new NpgsqlParameter("oid", NpgsqlTypes.NpgsqlDbType.Oid) { Value = oid.Value });
+                    await using var r = await idxCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        if (!r.IsDBNull(0))
+                            secondaryIndexes.Add(r.GetString(0));
+                    }
+                }
+
+                return SqlDdlHelper.BuildPostgresCreateTableSql(
+                    effectiveSchema,
+                    target.Name,
+                    cols,
+                    constraints,
+                    partitionKey,
+                    secondaryIndexes);
+            }
+
+            case SchemaObjectKind.View:
+            {
+                await using var cmd = _connection.CreateCommand();
+                cmd.CommandText = """
+                    SELECT pg_catalog.pg_get_viewdef(c.oid, true)
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = @s
+                      AND c.relname = @n
+                      AND c.relkind = 'v'
+                    LIMIT 1;
+                    """;
+                cmd.Parameters.AddWithValue("s", effectiveSchema);
+                cmd.Parameters.AddWithValue("n", target.Name);
+                var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                var viewDef = (scalar as string)?.TrimEnd(';', ' ', '\r', '\n');
+                if (string.IsNullOrWhiteSpace(viewDef))
+                    throw new InvalidOperationException($"View '{effectiveSchema}.{target.Name}' definition not found.");
+
+                return $"CREATE OR REPLACE VIEW {qualified} AS\n{viewDef};";
+            }
+
+            case SchemaObjectKind.MaterializedView:
+            {
+                await using var cmd = _connection.CreateCommand();
+                cmd.CommandText = """
+                    SELECT pg_catalog.pg_get_viewdef(c.oid, true)
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = @s
+                      AND c.relname = @n
+                      AND c.relkind = 'm'
+                    LIMIT 1;
+                    """;
+                cmd.Parameters.AddWithValue("s", effectiveSchema);
+                cmd.Parameters.AddWithValue("n", target.Name);
+                var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                var viewDef = (scalar as string)?.TrimEnd(';', ' ', '\r', '\n');
+                if (string.IsNullOrWhiteSpace(viewDef))
+                    throw new InvalidOperationException($"Materialized view '{effectiveSchema}.{target.Name}' definition not found.");
+
+                return $"CREATE MATERIALIZED VIEW IF NOT EXISTS {qualified} AS\n{viewDef};";
+            }
+
+            case SchemaObjectKind.Procedure:
+            case SchemaObjectKind.Function:
+            {
+                string? def;
+                await using (var cmd = _connection.CreateCommand())
+                {
+                    if (uint.TryParse(target.SpecificIdentifier, out var oid))
+                    {
+                        cmd.CommandText = "SELECT pg_catalog.pg_get_functiondef(@oid);";
+                        cmd.Parameters.Add(new NpgsqlParameter("oid", NpgsqlTypes.NpgsqlDbType.Oid) { Value = oid });
+                    }
+                    else
+                    {
+                        cmd.CommandText = """
+                            SELECT pg_catalog.pg_get_functiondef(p.oid)
+                            FROM pg_catalog.pg_proc p
+                            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                            WHERE n.nspname = @s
+                              AND p.proname = @n
+                            LIMIT 1;
+                            """;
+                        cmd.Parameters.AddWithValue("s", effectiveSchema);
+                        cmd.Parameters.AddWithValue("n", target.Name);
+                    }
+
+                    var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                    def = scalar as string;
+                }
+
+                if (string.IsNullOrWhiteSpace(def))
+                    throw new InvalidOperationException($"Definition for {target.Kind.ToString().ToLowerInvariant()} '{effectiveSchema}.{target.Name}' not found.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(def);
+            }
+
+            case SchemaObjectKind.Trigger:
+            {
+                string? def;
+                await using (var cmd = _connection.CreateCommand())
+                {
+                    if (uint.TryParse(target.SpecificIdentifier, out var oid))
+                    {
+                        cmd.CommandText = "SELECT pg_catalog.pg_get_triggerdef(@oid, true);";
+                        cmd.Parameters.Add(new NpgsqlParameter("oid", NpgsqlTypes.NpgsqlDbType.Oid) { Value = oid });
+                    }
+                    else
+                    {
+                        cmd.CommandText = """
+                            SELECT pg_catalog.pg_get_triggerdef(tg.oid, true)
+                            FROM pg_catalog.pg_trigger tg
+                            JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid
+                            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                            WHERE NOT tg.tgisinternal
+                              AND n.nspname = @s
+                              AND tg.tgname = @n
+                              AND (@t = '' OR c.relname = @t)
+                            LIMIT 1;
+                            """;
+                        cmd.Parameters.AddWithValue("s", effectiveSchema);
+                        cmd.Parameters.AddWithValue("n", target.Name);
+                        cmd.Parameters.AddWithValue("t", target.ParentTableName ?? string.Empty);
+                    }
+
+                    var scalar = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                    def = scalar as string;
+                }
+
+                if (string.IsNullOrWhiteSpace(def))
+                    throw new InvalidOperationException($"Trigger '{effectiveSchema}.{target.Name}' definition not found.");
+
+                return SqlDdlHelper.EnsureTrailingSemicolon(def);
+            }
+
+            case SchemaObjectKind.Sequence:
+            {
+                await using var cmd = _connection.CreateCommand();
+                cmd.CommandText = """
+                    SELECT data_type, start_value, min_value, max_value, increment_by, cycle, cache_size
+                    FROM pg_catalog.pg_sequences
+                    WHERE schemaname = @s
+                      AND sequencename = @n
+                    LIMIT 1;
+                    """;
+                cmd.Parameters.AddWithValue("s", effectiveSchema);
+                cmd.Parameters.AddWithValue("n", target.Name);
+                await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                if (!await r.ReadAsync(ct).ConfigureAwait(false))
+                    throw new InvalidOperationException($"Sequence '{effectiveSchema}.{target.Name}' definition not found.");
+
+                var dataType = r.GetString(0);
+                long startVal = r.GetInt64(1);
+                long minVal = r.GetInt64(2);
+                long maxVal = r.GetInt64(3);
+                long incBy = r.GetInt64(4);
+                bool cycle = r.GetBoolean(5);
+                long cache = r.GetInt64(6);
+
+                return $"CREATE SEQUENCE IF NOT EXISTS {qualified} AS {dataType} INCREMENT BY {incBy} MINVALUE {minVal} MAXVALUE {maxVal} START WITH {startVal} CACHE {cache} {(cycle ? "CYCLE" : "NO CYCLE")};";
+            }
+
+            default:
+                throw new NotSupportedException($"PostgreSQL does not support DDL lookup for {target.Kind}.");
+        }
     }
 
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)

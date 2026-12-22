@@ -352,4 +352,77 @@ public sealed class SchemaSearchIndexTests
             Assert.True(sw.Elapsed.TotalMilliseconds < 50, $"Query '{query}' took {sw.Elapsed.TotalMilliseconds:F2}ms (budget: 50ms).");
         }
     }
+
+    [Fact]
+    public void Search_IndexesAndFiltersProceduresFunctionsTriggersSequencesAndEvents()
+    {
+        var schema = new DatabaseSchema
+        {
+            DatabaseName = "app_db",
+            Schemas =
+            [
+                new SchemaGroup
+                {
+                    Name = "public",
+                    Tables =
+                    [
+                        new TableInfo { Schema = "public", Name = "orders" }
+                    ],
+                    Procedures =
+                    [
+                        new RoutineInfo { Schema = "public", Name = "sp_close_order", Kind = RoutineKind.Procedure, Arguments = "order_id int" }
+                    ],
+                    Functions =
+                    [
+                        new RoutineInfo { Schema = "public", Name = "fn_calc_tax", Kind = RoutineKind.Function, Arguments = "amount numeric", ReturnType = "numeric", Language = "plpgsql" }
+                    ],
+                    Triggers =
+                    [
+                        new TriggerInfo { Schema = "public", Name = "trg_orders_audit", TableName = "orders", Timing = "AFTER", Event = "INSERT" }
+                    ],
+                    Sequences =
+                    [
+                        new SequenceInfo { Schema = "public", Name = "orders_id_seq", DataType = "bigint" }
+                    ],
+                    Events =
+                    [
+                        new EventInfo { Schema = "public", Name = "ev_nightly_cleanup", Status = "ENABLED", Schedule = "EVERY 1 DAY" }
+                    ]
+                }
+            ]
+        };
+
+        var index = SchemaSearchIndex.Build(schema);
+        Assert.Equal(6, index.TotalObjectCount);
+        Assert.Equal(1, index.TotalTableCount);
+
+        var all = index.Search("");
+        Assert.Equal(6, all.TotalMatchedObjects);
+        Assert.Single(all.Groups[0].ProcedureMatches);
+        Assert.Single(all.Groups[0].FunctionMatches);
+        Assert.Single(all.Groups[0].TriggerMatches);
+        Assert.Single(all.Groups[0].SequenceMatches);
+        Assert.Single(all.Groups[0].EventMatches);
+
+        // Single-token matches across object names and trigger parent table detail
+        var ordersSearch = index.Search("orders");
+        Assert.Single(ordersSearch.Groups[0].Matches);
+        Assert.Single(ordersSearch.Groups[0].TriggerMatches);
+        Assert.Single(ordersSearch.Groups[0].SequenceMatches);
+
+        // Match routine only (no matching table)
+        var taxSearch = index.Search("calc_tax");
+        Assert.Equal(0, taxSearch.TotalMatchedTables);
+        Assert.Equal(1, taxSearch.TotalMatchedObjects);
+        Assert.Equal("fn_calc_tax", taxSearch.Groups[0].FunctionMatches[0].Object.Name);
+
+        // Multi-token match using name + detail
+        var eventSearch = index.Search("cleanup enabled");
+        Assert.Equal(1, eventSearch.TotalMatchedObjects);
+        Assert.Equal("ev_nightly_cleanup", eventSearch.Groups[0].EventMatches[0].Object.Name);
+
+        var procSearch = index.Search("public order_id");
+        Assert.Single(procSearch.Groups[0].ProcedureMatches);
+        Assert.Equal("sp_close_order", procSearch.Groups[0].ProcedureMatches[0].Object.Name);
+    }
 }

@@ -18,6 +18,7 @@ public interface IDatabaseSession : IAsyncDisposable
     Task<IReadOnlyList<string>> ListDatabasesAsync(CancellationToken ct = default);
     Task SwitchDatabaseAsync(string database, CancellationToken ct = default);
     Task<DatabaseSchema> LoadSchemaAsync(CancellationToken ct = default);
+    Task<string> GetObjectDdlAsync(SchemaObjectRef target, CancellationToken ct = default);
 
     Task<QueryResult> ExecuteQueryAsync(
         string sql,

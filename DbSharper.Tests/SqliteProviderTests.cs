@@ -1,5 +1,6 @@
 using DbSharper.Core.Models;
 using DbSharper.Core.Providers;
+using DbSharper.Core.Sql;
 using Xunit;
 
 namespace DbSharper.Tests;
@@ -206,5 +207,64 @@ public sealed class SqliteProviderTests : IDisposable
         Assert.True(afterAlter.IsSuccess);
         Assert.True(afterAlter.IsEditable);
         Assert.False(afterAlter.Columns[2].IsReadOnly);
+    }
+
+    [Fact]
+    public async Task LoadSchemaAndGetObjectDdl_LoadsTriggersAndReturnsIdempotentCreateTableIfNotExists()
+    {
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        await session.ExecuteNonQueryBatchAsync([
+            """
+            CREATE TABLE customers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE
+            );
+            """,
+            """
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL REFERENCES customers(id),
+                total_amount REAL NOT NULL CHECK (total_amount >= 0)
+            );
+            """,
+            "CREATE INDEX idx_orders_customer ON orders(customer_id);",
+            "CREATE VIEW v_orders AS SELECT id, customer_id, total_amount FROM orders;",
+            """
+            CREATE TRIGGER trg_orders_after_insert AFTER INSERT ON orders
+            BEGIN
+                SELECT 1;
+            END;
+            """
+        ]);
+
+        var schema = await session.LoadSchemaAsync();
+        var main = Assert.Single(schema.Schemas);
+
+        var trig = Assert.Single(main.Triggers);
+        Assert.Equal("trg_orders_after_insert", trig.Name);
+        Assert.Equal("orders", trig.TableName);
+        Assert.Equal("AFTER", trig.Timing);
+        Assert.Equal("INSERT", trig.Event);
+
+        var tableDdl = await session.GetObjectDdlAsync(new SchemaObjectRef(SchemaObjectKind.Table, "main", "orders"));
+        Assert.StartsWith("CREATE TABLE IF NOT EXISTS orders", tableDdl, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("REFERENCES customers(id)", tableDdl, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("CHECK (total_amount >= 0)", tableDdl, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);", tableDdl, StringComparison.OrdinalIgnoreCase);
+
+        // Execute the generated DDL back against the same DB to verify it is valid and idempotent
+        var statements = SqlStatementSplitter.Split(tableDdl).Select(s => s.Text).ToList();
+        Assert.Equal(2, statements.Count);
+        await session.ExecuteNonQueryBatchAsync(statements);
+
+        var viewDdl = await session.GetObjectDdlAsync(new SchemaObjectRef(SchemaObjectKind.View, "main", "v_orders"));
+        Assert.Contains("CREATE VIEW v_orders", viewDdl, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(";", viewDdl);
+
+        var triggerDdl = await session.GetObjectDdlAsync(new SchemaObjectRef(SchemaObjectKind.Trigger, "main", "trg_orders_after_insert"));
+        Assert.Contains("CREATE TRIGGER trg_orders_after_insert", triggerDdl, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(";", triggerDdl);
     }
 }

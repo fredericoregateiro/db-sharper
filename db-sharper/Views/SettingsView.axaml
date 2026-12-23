@@ -311,11 +311,11 @@
                     <StackPanel IsVisible="{Binding IsEditorSelected}" Spacing="16">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Grid.Column="0" Spacing="3">
-                                <TextBlock Text="SQL Editor Font"
+                                <TextBlock Text="SQL Editor"
                                            FontSize="17"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="Choose the font family and size used in the SQL query editor. Changes apply immediately."
+                                <TextBlock Text="Configure typography and autocomplete behavior for the SQL query editor. Changes apply immediately."
                                            FontSize="12.5"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </StackPanel>
@@ -393,6 +393,30 @@
                                         Value="{Binding EditorFontSizeDecimal, Mode=TwoWay}" />
                                 </Grid>
                             </StackPanel>
+                        </Border>
+
+                        <!-- Autocomplete Settings -->
+                        <Border Classes="settings-card">
+                            <Grid ColumnDefinitions="200,*" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="Autocomplete"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Identifier quoting"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <CheckBox Content="Quote identifiers with database delimiter"
+                                              IsChecked="{Binding QuoteAutocompleteIdentifiers, Mode=TwoWay}" />
+                                    <TextBlock Text="Wraps suggested tables, views, columns, and procedures with the active engine delimiter (`...` for MySQL/MariaDB, &quot;...&quot; for PostgreSQL/SQLite) followed by a space. Closing delimiters typed manually are always completed."
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
                         </Border>
 
                         <!-- Live SQL Editor Preview -->

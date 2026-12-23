@@ -50,6 +50,7 @@ public sealed class AppSettings
     public const string DefaultCsvSeparator = ",";
     public const CsvEncoding DefaultCsvEncoding = CsvEncoding.Utf8;
     public const bool DefaultCsvQuoteTextColumns = false;
+    public const bool DefaultQuoteAutocompleteIdentifiers = true;
     public const double MinFontSize = 8;
     public const double MaxFontSize = 36;
 
@@ -63,6 +64,7 @@ public sealed class AppSettings
     public string CsvSeparator { get; set; } = DefaultCsvSeparator;
     public CsvEncoding CsvEncoding { get; set; } = DefaultCsvEncoding;
     public bool CsvQuoteTextColumns { get; set; } = DefaultCsvQuoteTextColumns;
+    public bool QuoteAutocompleteIdentifiers { get; set; } = DefaultQuoteAutocompleteIdentifiers;
     public int DefaultRowLimit { get; set; } = 500;
     public double WindowWidth { get; set; } = 1360;
     public double WindowHeight { get; set; } = 860;

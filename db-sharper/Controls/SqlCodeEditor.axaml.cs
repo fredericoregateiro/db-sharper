@@ -36,6 +36,14 @@ public partial class SqlCodeEditor : UserControl
     public static readonly StyledProperty<DatabaseSchema?> SchemaProperty =
         AvaloniaProperty.Register<SqlCodeEditor, DatabaseSchema?>(nameof(Schema));
 
+    public static readonly StyledProperty<DatabaseEngine?> DatabaseEngineProperty =
+        AvaloniaProperty.Register<SqlCodeEditor, DatabaseEngine?>(nameof(DatabaseEngine));
+
+    public static readonly StyledProperty<bool> QuoteAutocompleteIdentifiersProperty =
+        AvaloniaProperty.Register<SqlCodeEditor, bool>(
+            nameof(QuoteAutocompleteIdentifiers),
+            defaultValue: AppSettings.DefaultQuoteAutocompleteIdentifiers);
+
     public static readonly StyledProperty<ICommand?> ExecuteCurrentCommandProperty =
         AvaloniaProperty.Register<SqlCodeEditor, ICommand?>(nameof(ExecuteCurrentCommand));
 
@@ -92,6 +100,18 @@ public partial class SqlCodeEditor : UserControl
     {
         get => GetValue(SchemaProperty);
         set => SetValue(SchemaProperty, value);
+    }
+
+    public DatabaseEngine? DatabaseEngine
+    {
+        get => GetValue(DatabaseEngineProperty);
+        set => SetValue(DatabaseEngineProperty, value);
+    }
+
+    public bool QuoteAutocompleteIdentifiers
+    {
+        get => GetValue(QuoteAutocompleteIdentifiersProperty);
+        set => SetValue(QuoteAutocompleteIdentifiersProperty, value);
     }
 
     public ICommand? ExecuteCurrentCommand
@@ -320,6 +340,11 @@ public partial class SqlCodeEditor : UserControl
             if (textBefore.Contains("JOIN", StringComparison.OrdinalIgnoreCase))
                 ShowCompletion(force: false, onlyJoinSuggestions: true);
         }
+        else if (ch is '`' or '[' || (ch == '"' && DatabaseEngine is Core.Models.DatabaseEngine.PostgreSql or Core.Models.DatabaseEngine.Sqlite))
+        {
+            if (_completionWindow is null)
+                ShowCompletion(force: false, requireOpenQuoteChar: ch);
+        }
     }
 
     private int GetCurrentWordLength()
@@ -338,17 +363,21 @@ public partial class SqlCodeEditor : UserControl
         return count;
     }
 
-    private void ShowCompletion(bool force, bool onlyJoinSuggestions = false)
+    private void ShowCompletion(bool force, bool onlyJoinSuggestions = false, char? requireOpenQuoteChar = null)
     {
         var sql = Editor.Text ?? string.Empty;
-        var suggestions = SqlAutocompleteEngine.GetSuggestions(sql, Editor.CaretOffset, Schema);
+        var result = SqlAutocompleteEngine.GetCompletionResult(sql, Editor.CaretOffset, Schema);
+        if (requireOpenQuoteChar.HasValue && result.OpenQuoteChar != requireOpenQuoteChar.Value)
+            return;
+
+        var suggestions = result.Suggestions;
         if (onlyJoinSuggestions)
             suggestions = suggestions.Where(s => s.Kind == CompletionItemKind.JoinCondition).ToList();
 
         if (suggestions.Count == 0)
             return;
 
-        if (!force && suggestions.All(s => s.Kind == CompletionItemKind.Keyword) && GetCurrentWordLength() < 2)
+        if (!force && suggestions.All(s => s.Kind == CompletionItemKind.Keyword) && (requireOpenQuoteChar.HasValue || GetCurrentWordLength() < 2))
             return;
 
         _completionWindow?.Close();
@@ -358,52 +387,51 @@ public partial class SqlCodeEditor : UserControl
             MaxWidth = 520
         };
 
-        // Determine start offset of current word (unless dot or join space)
-        int startOffset = Editor.CaretOffset;
-        if (!onlyJoinSuggestions)
-        {
-            while (startOffset > 0)
-            {
-                char c = Editor.Document.GetCharAt(startOffset - 1);
-                if (!char.IsLetterOrDigit(c) && c != '_')
-                    break;
-                startOffset--;
-            }
-        }
-        _completionWindow.StartOffset = startOffset;
+        int filterStartOffset = onlyJoinSuggestions ? Editor.CaretOffset : result.FilterStartOffset;
+        int replacementStartOffset = onlyJoinSuggestions ? Editor.CaretOffset : result.ReplacementStartOffset;
+        char? openQuoteChar = onlyJoinSuggestions ? null : result.OpenQuoteChar;
+        _completionWindow.StartOffset = filterStartOffset;
 
+        var engine = DatabaseEngine;
+        var quoteIdentifiers = QuoteAutocompleteIdentifiers;
         var data = _completionWindow.CompletionList.CompletionData;
         foreach (var item in suggestions)
-            data.Add(new SqlCompletionData(item));
+            data.Add(new SqlCompletionData(item, replacementStartOffset, openQuoteChar, engine, quoteIdentifiers));
 
         _completionWindow.Closed += (_, _) => _completionWindow = null;
         _completionWindow.Show();
     }
 
-    private sealed class SqlCompletionData(SqlCompletionSuggestion suggestion) : ICompletionData
+    private sealed class SqlCompletionData(
+        SqlCompletionSuggestion suggestion,
+        int replacementStartOffset,
+        char? openQuoteChar,
+        DatabaseEngine? databaseEngine,
+        bool quoteAutocompleteIdentifiers) : ICompletionData
     {
         public IImage? Image => null;
-        public string Text => suggestion.InsertText;
+        public string Text => suggestion.DisplayText;
         public object Content => $"{suggestion.DisplayText}  [{suggestion.Kind}]";
         public object Description => suggestion.Description;
         public double Priority => suggestion.Priority;
 
         public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
         {
-            if (insertionRequestEventArgs is TextInputEventArgs textInput && !string.IsNullOrEmpty(textInput.Text))
-            {
-                textArea.Document.Replace(completionSegment, suggestion.InsertText);
-                return;
-            }
-
             var document = textArea.Document;
-            char? nextChar = completionSegment.EndOffset < document.TextLength
-                ? document.GetCharAt(completionSegment.EndOffset)
-                : null;
+            bool appendTrailingSpace = !(insertionRequestEventArgs is TextInputEventArgs textInput && !string.IsNullOrEmpty(textInput.Text));
+            var edit = SqlAutocompleteEngine.CreateCompletionEdit(
+                document.Text,
+                completionSegment.Offset,
+                completionSegment.EndOffset,
+                replacementStartOffset,
+                openQuoteChar,
+                suggestion,
+                databaseEngine,
+                quoteAutocompleteIdentifiers,
+                appendTrailingSpace);
 
-            var insertion = SqlAutocompleteEngine.CreateCompletionInsertion(suggestion, nextChar);
-            document.Replace(completionSegment, insertion.Text);
-            textArea.Caret.Offset = Math.Clamp(completionSegment.Offset + insertion.CaretOffset, 0, document.TextLength);
+            document.Replace(edit.ReplaceStartOffset, edit.ReplaceLength, edit.Text);
+            textArea.Caret.Offset = Math.Clamp(edit.CaretOffset, 0, document.TextLength);
         }
     }
 }

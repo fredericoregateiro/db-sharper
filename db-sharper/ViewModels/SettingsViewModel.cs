@@ -355,6 +355,16 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     public FontFamily EditorPreviewFontFamily => _main.EditorFontFamily;
 
+    public bool QuoteAutocompleteIdentifiers
+    {
+        get => _main.QuoteAutocompleteIdentifiers;
+        set
+        {
+            if (_main.QuoteAutocompleteIdentifiers != value)
+                _main.QuoteAutocompleteIdentifiers = value;
+        }
+    }
+
     public string JsonEditorFontFamilyName
     {
         get => _main.JsonEditorFontFamilyName;
@@ -704,6 +714,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     {
         EditorFontFamilyName = AppSettings.DefaultEditorFontFamily;
         EditorFontSize = AppSettings.DefaultEditorFontSize;
+        QuoteAutocompleteIdentifiers = AppSettings.DefaultQuoteAutocompleteIdentifiers;
     }
 
     [RelayCommand]
@@ -933,6 +944,9 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
             case nameof(MainWindowViewModel.EditorFontSize):
                 OnPropertyChanged(nameof(EditorFontSize));
                 OnPropertyChanged(nameof(EditorFontSizeDecimal));
+                break;
+            case nameof(MainWindowViewModel.QuoteAutocompleteIdentifiers):
+                OnPropertyChanged(nameof(QuoteAutocompleteIdentifiers));
                 break;
             case nameof(MainWindowViewModel.JsonEditorFontFamilyName):
                 OnPropertyChanged(nameof(JsonEditorFontFamilyName));

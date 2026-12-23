@@ -114,9 +114,15 @@ public sealed class StorageAndExportTests : IDisposable
         Assert.False(loaded.UseLowMemoryRenderer);
 
         saved.UseLowMemoryRenderer = true;
+        saved.QuoteAutocompleteIdentifiers = false;
         storage.SaveSettings(saved);
         var reloaded = storage.LoadSettings();
         Assert.True(reloaded.UseLowMemoryRenderer);
+        Assert.False(reloaded.QuoteAutocompleteIdentifiers);
+
+        reloaded.QuoteAutocompleteIdentifiers = true;
+        storage.SaveSettings(reloaded);
+        Assert.True(storage.LoadSettings().QuoteAutocompleteIdentifiers);
     }
 
     [Fact]
@@ -136,6 +142,7 @@ public sealed class StorageAndExportTests : IDisposable
         Assert.Equal(AppSettings.DefaultEditorFontSize, loaded.EditorFontSize);
         Assert.Equal(AppSettings.DefaultResultGridFontFamily, loaded.ResultGridFontFamily);
         Assert.Equal(AppSettings.DefaultResultGridFontSize, loaded.ResultGridFontSize);
+        Assert.True(loaded.QuoteAutocompleteIdentifiers);
     }
 
     [Fact]

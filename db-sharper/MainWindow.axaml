@@ -1020,6 +1020,8 @@
                                             SelectedSqlText="{Binding SelectedSqlText, Mode=TwoWay}"
                                             CaretOffset="{Binding CaretOffset, Mode=TwoWay}"
                                             Schema="{Binding ActiveSchema}"
+                                            DatabaseEngine="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ActiveEffectiveEngine}"
+                                            QuoteAutocompleteIdentifiers="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).QuoteAutocompleteIdentifiers}"
                                             EditorFontFamily="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditorFontFamily}"
                                             EditorFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditorFontSize}"
                                             ExecuteCurrentCommand="{Binding ExecuteCurrentCommand}"

@@ -7,13 +7,22 @@ namespace DbSharper.Core.Sql;
 
 public static class SqlDialectHelper
 {
+    public static (char Open, char Close) GetIdentifierQuoteChars(DatabaseEngine engine) => engine switch
+    {
+        DatabaseEngine.MySql or DatabaseEngine.MariaDb => ('`', '`'),
+        _ => ('"', '"')
+    };
+
+    public static string QuoteIdentifier(string identifier, char openQuote, char closeQuote)
+    {
+        var closeStr = closeQuote.ToString();
+        return $"{openQuote}{identifier.Replace(closeStr, $"{closeQuote}{closeQuote}", StringComparison.Ordinal)}{closeQuote}";
+    }
+
     public static string QuoteIdentifier(DatabaseEngine engine, string identifier)
     {
-        return engine switch
-        {
-            DatabaseEngine.MySql or DatabaseEngine.MariaDb => $"`{identifier.Replace("`", "``", StringComparison.Ordinal)}`",
-            _ => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\""
-        };
+        var (open, close) = GetIdentifierQuoteChars(engine);
+        return QuoteIdentifier(identifier, open, close);
     }
 
     public static string QualifyTable(DatabaseEngine engine, string? schema, string table)

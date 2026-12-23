@@ -36,6 +36,7 @@ public enum CompletionItemKind
     Table,
     View,
     Column,
+    Procedure,
     JoinCondition,
     Function
 }

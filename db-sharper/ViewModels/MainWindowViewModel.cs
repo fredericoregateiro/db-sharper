@@ -125,6 +125,9 @@ public partial class MainWindowViewModel : ObservableObject
     public partial bool CsvQuoteTextColumns { get; set; } = AppSettings.DefaultCsvQuoteTextColumns;
 
     [ObservableProperty]
+    public partial bool QuoteAutocompleteIdentifiers { get; set; } = AppSettings.DefaultQuoteAutocompleteIdentifiers;
+
+    [ObservableProperty]
     public partial string? ScriptsDirectory { get; set; }
 
     [ObservableProperty]
@@ -440,6 +443,7 @@ public partial class MainWindowViewModel : ObservableObject
             CsvSeparator = settings.CsvSeparator;
             CsvEncoding = settings.CsvEncoding;
             CsvQuoteTextColumns = settings.CsvQuoteTextColumns;
+            QuoteAutocompleteIdentifiers = settings.QuoteAutocompleteIdentifiers;
             ScriptsDirectory = settings.ScriptsDirectory;
             DefaultBackupDirectory = settings.DefaultBackupDirectory;
             UseLowMemoryRenderer = settings.UseLowMemoryRenderer;
@@ -529,6 +533,7 @@ public partial class MainWindowViewModel : ObservableObject
         settings.CsvSeparator = CsvSeparator;
         settings.CsvEncoding = CsvEncoding;
         settings.CsvQuoteTextColumns = CsvQuoteTextColumns;
+        settings.QuoteAutocompleteIdentifiers = QuoteAutocompleteIdentifiers;
         settings.ScriptsDirectory = ScriptsDirectory;
         settings.DefaultBackupDirectory = DefaultBackupDirectory;
         settings.UseLowMemoryRenderer = UseLowMemoryRenderer;
@@ -806,6 +811,12 @@ public partial class MainWindowViewModel : ObservableObject
     partial void OnCsvQuoteTextColumnsChanged(bool value)
     {
         OnPropertyChanged(nameof(CsvExportOptions));
+        if (!_isLoadingState)
+            PersistSettings();
+    }
+
+    partial void OnQuoteAutocompleteIdentifiersChanged(bool value)
+    {
         if (!_isLoadingState)
             PersistSettings();
     }

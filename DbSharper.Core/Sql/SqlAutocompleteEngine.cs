@@ -12,8 +12,92 @@ public sealed record SqlCompletionSuggestion(
 
 public sealed record SqlCompletionInsertion(string Text, int CaretOffset);
 
+public sealed record SqlCompletionResult(
+    IReadOnlyList<SqlCompletionSuggestion> Suggestions,
+    int FilterStartOffset,
+    int ReplacementStartOffset,
+    char? OpenQuoteChar);
+
+public sealed record SqlCompletionEdit(
+    int ReplaceStartOffset,
+    int ReplaceLength,
+    string Text,
+    int CaretOffset);
+
 public static partial class SqlAutocompleteEngine
 {
+    public static bool IsQuotableIdentifier(CompletionItemKind kind) =>
+        kind is CompletionItemKind.Table
+            or CompletionItemKind.View
+            or CompletionItemKind.Column
+            or CompletionItemKind.Procedure;
+
+    public static SqlCompletionEdit CreateCompletionEdit(
+        string sql,
+        int filterStartOffset,
+        int caretOffset,
+        int replacementStartOffset,
+        char? openQuoteChar,
+        SqlCompletionSuggestion suggestion,
+        DatabaseEngine? engine = null,
+        bool quoteIdentifiers = false,
+        bool appendTrailingSpace = true)
+    {
+        sql ??= string.Empty;
+        int endOffset = Math.Clamp(caretOffset, 0, sql.Length);
+        int startOffset = Math.Clamp(filterStartOffset, 0, endOffset);
+
+        bool hasOpenQuote = openQuoteChar.HasValue
+            && replacementStartOffset >= 0
+            && replacementStartOffset == startOffset - 1
+            && replacementStartOffset < sql.Length
+            && sql[replacementStartOffset] == openQuoteChar.Value;
+
+        int replaceStart = hasOpenQuote ? replacementStartOffset : startOffset;
+        char? effectiveOpenQuote = hasOpenQuote ? openQuoteChar : null;
+
+        (char Open, char Close)? quotePair = null;
+        if (IsQuotableIdentifier(suggestion.Kind))
+        {
+            quotePair = effectiveOpenQuote switch
+            {
+                '`' => ('`', '`'),
+                '"' => ('"', '"'),
+                '[' => ('[', ']'),
+                _ => quoteIdentifiers
+                    ? SqlDialectHelper.GetIdentifierQuoteChars(engine ?? DatabaseEngine.Sqlite)
+                    : null
+            };
+        }
+
+        string coreText = quotePair is var (openQ, closeQ)
+            ? SqlDialectHelper.QuoteIdentifier(suggestion.InsertText, openQ, closeQ)
+            : suggestion.InsertText;
+
+        int replaceEnd = endOffset;
+        if (quotePair is var (_, expectedClose) && replaceEnd < sql.Length && sql[replaceEnd] == expectedClose)
+        {
+            replaceEnd++;
+        }
+
+        if (!appendTrailingSpace)
+        {
+            return new SqlCompletionEdit(
+                replaceStart,
+                replaceEnd - replaceStart,
+                coreText,
+                replaceStart + coreText.Length);
+        }
+
+        char? nextChar = replaceEnd < sql.Length ? sql[replaceEnd] : null;
+        var insertion = CreateCompletionInsertion(suggestion with { InsertText = coreText }, nextChar);
+        return new SqlCompletionEdit(
+            replaceStart,
+            replaceEnd - replaceStart,
+            insertion.Text,
+            replaceStart + insertion.CaretOffset);
+    }
+
     public static SqlCompletionInsertion CreateCompletionInsertion(
         SqlCompletionSuggestion suggestion,
         char? nextChar = null)
@@ -48,7 +132,7 @@ public static partial class SqlAutocompleteEngine
         "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM",
         "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE INDEX",
         "AS", "CASE", "WHEN", "THEN", "ELSE", "END", "EXISTS", "BETWEEN", "LIKE", "UNION", "UNION ALL",
-        "WITH", "EXPLAIN", "ANALYZE", "PRAGMA"
+        "WITH", "EXPLAIN", "ANALYZE", "PRAGMA", "CALL"
     ];
 
     private static readonly string[] Functions =
@@ -108,6 +192,7 @@ public static partial class SqlAutocompleteEngine
     {
         General,
         TableReference,
+        ProcedureReference,
         ColumnExpression,
         ClauseTransition
     }
@@ -119,11 +204,18 @@ public static partial class SqlAutocompleteEngine
         Update,
         Into,
         DdlTable,
+        ProcedureReference,
         ColumnExpression,
         ClauseTransition
     }
 
     public static IReadOnlyList<SqlCompletionSuggestion> GetSuggestions(
+        string sql,
+        int caretOffset,
+        DatabaseSchema? schema) =>
+        GetCompletionResult(sql, caretOffset, schema).Suggestions;
+
+    public static SqlCompletionResult GetCompletionResult(
         string sql,
         int caretOffset,
         DatabaseSchema? schema)
@@ -132,35 +224,62 @@ public static partial class SqlAutocompleteEngine
             sql = string.Empty;
 
         int clampedCaret = Math.Clamp(caretOffset, 0, sql.Length);
-        var (fullStatement, beforeCaret) = GetStatementContext(sql, clampedCaret);
+        var (fullStatement, beforeCaret, statementStartOffset) = GetStatementContext(sql, clampedCaret);
 
         var (tokensBeforeCaret, endsInUnclosedStringOrComment) = Tokenize(beforeCaret);
         if (endsInUnclosedStringOrComment)
-            return [];
+            return new SqlCompletionResult([], clampedCaret, clampedCaret, null);
 
         var allTables = schema?.AllTables().ToList() ?? [];
+        var allProcedures = schema?.AllProcedures().ToList() ?? [];
         var tableLookup = BuildTableLookup(allTables);
         var (statementTokens, _) = Tokenize(fullStatement);
         var scope = ExtractTableScope(statementTokens, tableLookup);
 
-        // 1. Dot-completion: e.g. "u.", "users.", "`billing.billing_numbers`.", "public.users.", "public."
-        if (TryGetDotSuggestions(beforeCaret, tokensBeforeCaret, scope, tableLookup, schema, out var dotSuggestions))
-            return dotSuggestions;
+        // 1. Dot-completion: e.g. "u.", "users.", "`billing.billing_numbers`.", "public.users.", "public.", "org."
+        if (TryGetDotSuggestions(
+            beforeCaret,
+            clampedCaret,
+            statementStartOffset,
+            tokensBeforeCaret,
+            scope,
+            tableLookup,
+            allTables,
+            allProcedures,
+            schema,
+            out var dotResult))
+        {
+            return dotResult;
+        }
 
         // 2. Current prefix & context tokens
         bool endsWithWhitespace = beforeCaret.Length > 0 && char.IsWhiteSpace(beforeCaret[^1]);
         string prefix = string.Empty;
+        int filterStartOffset = clampedCaret;
+        int replacementStartOffset = clampedCaret;
+        char? openQuoteChar = null;
         int contextTokenCount = tokensBeforeCaret.Count;
 
         if (!endsWithWhitespace && tokensBeforeCaret.Count > 0)
         {
             var last = tokensBeforeCaret[^1];
-            if (last.End == beforeCaret.Length
-                && (last.Kind == SqlTokenKind.Word
-                    || (last.Kind == SqlTokenKind.QuotedIdentifier && !last.IsClosed)))
+            if (last.End == beforeCaret.Length)
             {
-                prefix = last.UnquotedText;
-                contextTokenCount = tokensBeforeCaret.Count - 1;
+                if (last.Kind == SqlTokenKind.Word)
+                {
+                    prefix = last.UnquotedText;
+                    filterStartOffset = statementStartOffset + last.Start;
+                    replacementStartOffset = filterStartOffset;
+                    contextTokenCount = tokensBeforeCaret.Count - 1;
+                }
+                else if (last.Kind == SqlTokenKind.QuotedIdentifier && !last.IsClosed)
+                {
+                    prefix = last.UnquotedText;
+                    openQuoteChar = last.RawText.Length > 0 ? last.RawText[0] : null;
+                    replacementStartOffset = statementStartOffset + last.Start;
+                    filterStartOffset = replacementStartOffset + 1;
+                    contextTokenCount = tokensBeforeCaret.Count - 1;
+                }
             }
         }
 
@@ -180,18 +299,11 @@ public static partial class SqlAutocompleteEngine
         switch (clauseContext)
         {
             case SqlCompletionContext.TableReference:
-                foreach (var t in allTables)
-                {
-                    if (MatchesPrefix(t.Name, prefix))
-                    {
-                        suggestions.Add(new SqlCompletionSuggestion(
-                            t.Name,
-                            t.Name,
-                            t.IsView ? $"View ({t.Schema})" : $"Table ({t.Columns.Count} cols)",
-                            t.IsView ? CompletionItemKind.View : CompletionItemKind.Table,
-                            Priority: 90));
-                    }
-                }
+                AddTableSuggestions(allTables, prefix, priority: 90, suggestions);
+                break;
+
+            case SqlCompletionContext.ProcedureReference:
+                AddProcedureSuggestions(allProcedures, prefix, priority: 90, suggestions);
                 break;
 
             case SqlCompletionContext.ColumnExpression:
@@ -219,7 +331,57 @@ public static partial class SqlAutocompleteEngine
                 break;
         }
 
-        return suggestions
+        var ordered = OrderSuggestions(suggestions, prefix);
+        return new SqlCompletionResult(ordered, filterStartOffset, replacementStartOffset, openQuoteChar);
+    }
+
+    private static void AddTableSuggestions(
+        IEnumerable<TableInfo> tables,
+        string prefix,
+        int priority,
+        List<SqlCompletionSuggestion> suggestions)
+    {
+        foreach (var t in tables)
+        {
+            if (MatchesPrefix(t.Name, prefix))
+            {
+                suggestions.Add(new SqlCompletionSuggestion(
+                    t.Name,
+                    t.Name,
+                    t.IsView ? $"View ({t.Schema})" : $"Table ({t.Columns.Count} cols)",
+                    t.IsView ? CompletionItemKind.View : CompletionItemKind.Table,
+                    Priority: priority));
+            }
+        }
+    }
+
+    private static void AddProcedureSuggestions(
+        IEnumerable<RoutineInfo> procedures,
+        string prefix,
+        int priority,
+        List<SqlCompletionSuggestion> suggestions)
+    {
+        foreach (var p in procedures)
+        {
+            if (MatchesPrefix(p.Name, prefix))
+            {
+                var desc = string.IsNullOrWhiteSpace(p.Arguments)
+                    ? $"Procedure ({p.Schema})"
+                    : $"Procedure ({p.Arguments})";
+                suggestions.Add(new SqlCompletionSuggestion(
+                    p.Name,
+                    p.Name,
+                    desc,
+                    CompletionItemKind.Procedure,
+                    Priority: priority));
+            }
+        }
+    }
+
+    private static List<SqlCompletionSuggestion> OrderSuggestions(
+        List<SqlCompletionSuggestion> suggestions,
+        string prefix) =>
+        suggestions
             .GroupBy(s => s.InsertText, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.OrderByDescending(x => x.Priority).First())
             .OrderByDescending(s => s.Priority)
@@ -228,7 +390,6 @@ public static partial class SqlAutocompleteEngine
             .ThenBy(s => s.DisplayText, StringComparer.OrdinalIgnoreCase)
             .Take(60)
             .ToList();
-    }
 
     private static void AddKeywordsAndFunctions(string prefix, List<SqlCompletionSuggestion> suggestions)
     {
@@ -245,16 +406,16 @@ public static partial class SqlAutocompleteEngine
         }
     }
 
-    private static (string FullStatement, string BeforeCaret) GetStatementContext(string sql, int clampedCaret)
+    private static (string FullStatement, string BeforeCaret, int StatementStartOffset) GetStatementContext(string sql, int clampedCaret)
     {
         var spans = SqlStatementSplitter.Split(sql);
         if (spans.Count == 0)
-            return (string.Empty, string.Empty);
+            return (string.Empty, string.Empty, clampedCaret);
 
         foreach (var span in spans)
         {
             if (clampedCaret >= span.Start && clampedCaret <= span.Start + span.Length)
-                return (span.Text, span.Text[..(clampedCaret - span.Start)]);
+                return (span.Text, span.Text[..(clampedCaret - span.Start)], span.Start);
         }
 
         SqlStatementSpan? preceding = null;
@@ -267,14 +428,14 @@ public static partial class SqlAutocompleteEngine
         }
 
         if (preceding is null)
-            return (string.Empty, string.Empty);
+            return (string.Empty, string.Empty, clampedCaret);
 
         var p = preceding.Value;
         var gap = sql[(p.Start + p.Length)..clampedCaret];
         if (gap.Contains(';', StringComparison.Ordinal))
-            return (string.Empty, string.Empty);
+            return (string.Empty, string.Empty, clampedCaret);
 
-        return (p.Text, sql[p.Start..clampedCaret]);
+        return (p.Text, sql[p.Start..clampedCaret], p.Start);
     }
 
     private static (List<SqlToken> Tokens, bool EndsInUnclosedStringOrComment) Tokenize(string sql)
@@ -449,18 +610,25 @@ public static partial class SqlAutocompleteEngine
 
     private static bool TryGetDotSuggestions(
         string beforeCaret,
+        int clampedCaret,
+        int statementStartOffset,
         List<SqlToken> tokensBeforeCaret,
         TableScope scope,
         Dictionary<string, TableInfo> tableLookup,
+        List<TableInfo> allTables,
+        List<RoutineInfo> allProcedures,
         DatabaseSchema? schema,
-        out IReadOnlyList<SqlCompletionSuggestion> suggestions)
+        out SqlCompletionResult result)
     {
-        suggestions = [];
+        result = new SqlCompletionResult([], clampedCaret, clampedCaret, null);
         if (beforeCaret.Length == 0 || char.IsWhiteSpace(beforeCaret[^1]) || tokensBeforeCaret.Count < 2)
             return false;
 
         int dotIdx;
         string colPrefix;
+        int segmentFilterStart = clampedCaret;
+        int segmentReplaceStart = clampedCaret;
+        char? segmentOpenQuote = null;
 
         if (tokensBeforeCaret[^1].IsSymbol(".") && tokensBeforeCaret[^1].End == beforeCaret.Length)
         {
@@ -473,8 +641,20 @@ public static partial class SqlAutocompleteEngine
             && tokensBeforeCaret[^1].End == beforeCaret.Length
             && (tokensBeforeCaret[^1].Kind == SqlTokenKind.Word || !tokensBeforeCaret[^1].IsClosed))
         {
+            var last = tokensBeforeCaret[^1];
             dotIdx = tokensBeforeCaret.Count - 2;
-            colPrefix = tokensBeforeCaret[^1].UnquotedText;
+            colPrefix = last.UnquotedText;
+            if (last.Kind == SqlTokenKind.QuotedIdentifier && !last.IsClosed)
+            {
+                segmentOpenQuote = last.RawText.Length > 0 ? last.RawText[0] : null;
+                segmentReplaceStart = statementStartOffset + last.Start;
+                segmentFilterStart = segmentReplaceStart + 1;
+            }
+            else
+            {
+                segmentReplaceStart = statementStartOffset + last.Start;
+                segmentFilterStart = segmentReplaceStart;
+            }
         }
         else
         {
@@ -502,7 +682,7 @@ public static partial class SqlAutocompleteEngine
 
         if (targetTable is not null)
         {
-            suggestions = targetTable.Columns
+            var cols = targetTable.Columns
                 .Where(c => string.IsNullOrEmpty(colPrefix) || c.Name.StartsWith(colPrefix, StringComparison.OrdinalIgnoreCase))
                 .Select(c => new SqlCompletionSuggestion(
                     c.Name,
@@ -511,23 +691,101 @@ public static partial class SqlAutocompleteEngine
                     CompletionItemKind.Column,
                     Priority: 100))
                 .ToList();
+            result = new SqlCompletionResult(cols, segmentFilterStart, segmentReplaceStart, segmentOpenQuote);
             return true;
         }
 
-        // Maybe qualifier is a schema name? e.g. "public."
+        // Maybe qualifier is a schema name? e.g. "public." or "public.cus" or "public.\"cus"
         var schemaGroup = schema?.Schemas.FirstOrDefault(s => s.Name.Equals(singleQualifier, StringComparison.OrdinalIgnoreCase));
         if (schemaGroup is not null)
         {
-            suggestions = schemaGroup.Tables
-                .Where(t => string.IsNullOrEmpty(colPrefix) || t.Name.StartsWith(colPrefix, StringComparison.OrdinalIgnoreCase))
-                .Select(t => new SqlCompletionSuggestion(
-                    t.Name,
-                    t.Name,
-                    t.IsView ? "View" : $"Table ({t.Columns.Count} cols)",
-                    t.IsView ? CompletionItemKind.View : CompletionItemKind.Table,
-                    Priority: 95))
-                .ToList();
+            var contextBeforeSchema = dotIdx - 1 > 0 ? tokensBeforeCaret.GetRange(0, dotIdx - 1) : [];
+            var schemaContext = DetermineClauseContext(contextBeforeSchema);
+            var list = new List<SqlCompletionSuggestion>();
+            if (schemaContext == SqlCompletionContext.ProcedureReference)
+            {
+                AddProcedureSuggestions(schemaGroup.Procedures, colPrefix, priority: 95, list);
+            }
+            else
+            {
+                AddTableSuggestions(schemaGroup.Tables, colPrefix, priority: 95, list);
+            }
+            result = new SqlCompletionResult(OrderSuggestions(list, colPrefix), segmentFilterStart, segmentReplaceStart, segmentOpenQuote);
             return true;
+        }
+
+        // Fallback: contiguous unquoted dotted identifier chain (e.g. "SELECT * FROM org.", "SELECT * FROM org.us", "SELECT * FROM erp.org.")
+        int chainFirstIdx = dotIdx - 1;
+        while (chainFirstIdx >= 2
+            && tokensBeforeCaret[chainFirstIdx - 1].IsSymbol(".")
+            && tokensBeforeCaret[chainFirstIdx - 1].End == tokensBeforeCaret[chainFirstIdx].Start
+            && tokensBeforeCaret[chainFirstIdx - 2].Kind == SqlTokenKind.Word
+            && tokensBeforeCaret[chainFirstIdx - 2].End == tokensBeforeCaret[chainFirstIdx - 1].Start)
+        {
+            chainFirstIdx -= 2;
+        }
+
+        // Ensure the chain up to the current caret is contiguous without spaces and made of Word / '.' tokens
+        bool isContiguousChain = tokensBeforeCaret[chainFirstIdx].Kind == SqlTokenKind.Word;
+        for (int k = chainFirstIdx; k < tokensBeforeCaret.Count - 1 && isContiguousChain; k++)
+        {
+            if (tokensBeforeCaret[k].End != tokensBeforeCaret[k + 1].Start)
+                isContiguousChain = false;
+            else if (tokensBeforeCaret[k + 1].Kind != SqlTokenKind.Word && !tokensBeforeCaret[k + 1].IsSymbol("."))
+                isContiguousChain = false;
+        }
+
+        if (isContiguousChain)
+        {
+            var contextBeforeChain = chainFirstIdx > 0 ? tokensBeforeCaret.GetRange(0, chainFirstIdx) : [];
+            var chainContext = DetermineClauseContext(contextBeforeChain);
+
+            // Check if chain starts with "<schema>." (e.g. "SELECT * FROM erp.org." where table name is "org.users")
+            if (chainFirstIdx + 1 < tokensBeforeCaret.Count && tokensBeforeCaret[chainFirstIdx + 1].IsSymbol("."))
+            {
+                var leadingSchema = schema?.Schemas.FirstOrDefault(s =>
+                    s.Name.Equals(tokensBeforeCaret[chainFirstIdx].UnquotedText, StringComparison.OrdinalIgnoreCase));
+                if (leadingSchema is not null)
+                {
+                    int afterSchemaStart = tokensBeforeCaret[chainFirstIdx + 1].End;
+                    var subPrefix = beforeCaret[afterSchemaStart..];
+                    var schemaList = new List<SqlCompletionSuggestion>();
+                    if (chainContext == SqlCompletionContext.ProcedureReference)
+                    {
+                        AddProcedureSuggestions(leadingSchema.Procedures, subPrefix, priority: 95, schemaList);
+                    }
+                    else
+                    {
+                        AddTableSuggestions(leadingSchema.Tables, subPrefix, priority: 95, schemaList);
+                    }
+
+                    if (schemaList.Count > 0)
+                    {
+                        int absStart = statementStartOffset + afterSchemaStart;
+                        result = new SqlCompletionResult(OrderSuggestions(schemaList, subPrefix), absStart, absStart, null);
+                        return true;
+                    }
+                }
+            }
+
+            var chainStart = tokensBeforeCaret[chainFirstIdx].Start;
+            var chainPrefix = beforeCaret[chainStart..];
+            var chainList = new List<SqlCompletionSuggestion>();
+            if (chainContext == SqlCompletionContext.TableReference)
+            {
+                AddTableSuggestions(allTables, chainPrefix, priority: 90, chainList);
+            }
+            else if (chainContext == SqlCompletionContext.ProcedureReference)
+            {
+                AddProcedureSuggestions(allProcedures, chainPrefix, priority: 90, chainList);
+            }
+
+            if (chainList.Count > 0)
+            {
+                int absStart = statementStartOffset + chainStart;
+                result = new SqlCompletionResult(OrderSuggestions(chainList, chainPrefix), absStart, absStart, null);
+                return true;
+            }
         }
 
         return true;
@@ -860,6 +1118,12 @@ public static partial class SqlAutocompleteEngine
                     || contextTokens[i - 1].IsWord("DROP")
                     || contextTokens[i - 1].IsWord("TRUNCATE")))
                 kind = ClauseKind.DdlTable;
+            else if (tok.IsWord("PROCEDURE") && i > scopeStart
+                && (contextTokens[i - 1].IsWord("ALTER")
+                    || contextTokens[i - 1].IsWord("DROP")))
+                kind = ClauseKind.ProcedureReference;
+            else if (tok.IsWord("CALL") || tok.IsWord("EXEC") || tok.IsWord("EXECUTE"))
+                kind = ClauseKind.ProcedureReference;
             else if (i == scopeStart && (tok.IsWord("TRUNCATE") || tok.IsWord("DESCRIBE") || tok.IsWord("DESC")))
                 kind = ClauseKind.DdlTable;
             else if (tok.IsWord("WHERE") || tok.IsWord("SELECT") || tok.IsWord("ON")
@@ -937,6 +1201,18 @@ public static partial class SqlAutocompleteEngine
                     && contextTokens[lastClauseIndex + 1].IsWord("IF")
                     && contextTokens[lastClauseIndex + 2].IsWord("EXISTS"))
                     return SqlCompletionContext.TableReference;
+                return SqlCompletionContext.ClauseTransition;
+
+            case ClauseKind.ProcedureReference:
+                if (lastClauseIndex == contextTokens.Count - 1)
+                    return SqlCompletionContext.ProcedureReference;
+                if (contextTokens[lastClauseIndex].IsWord("PROCEDURE")
+                    && lastClauseIndex > scopeStart
+                    && contextTokens[lastClauseIndex - 1].IsWord("DROP")
+                    && contextTokens.Count == lastClauseIndex + 3
+                    && contextTokens[lastClauseIndex + 1].IsWord("IF")
+                    && contextTokens[lastClauseIndex + 2].IsWord("EXISTS"))
+                    return SqlCompletionContext.ProcedureReference;
                 return SqlCompletionContext.ClauseTransition;
 
             default:

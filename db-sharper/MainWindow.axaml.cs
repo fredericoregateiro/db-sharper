@@ -58,6 +58,12 @@ public partial class MainWindow : Window
 
         ResultGrid.CellViewerRequested += async (_, args) => await OpenCellViewerAsync(args);
 
+        ResultGrid.StatusMessageRequested += (_, message) =>
+        {
+            if (DataContext is MainWindowViewModel vm)
+                vm.GlobalStatus = message;
+        };
+
         ConnectionsList.AddHandler(PointerPressedEvent, OnConnectionsListPointerPressed, RoutingStrategies.Tunnel);
         SchemaTreeView.AddHandler(PointerPressedEvent, OnSchemaTreePointerPressed, RoutingStrategies.Tunnel);
 

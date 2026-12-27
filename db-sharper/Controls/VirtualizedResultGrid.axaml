@@ -58,6 +58,12 @@
         <Style Selector="Button.inline-cell-expand-btn:pointerover">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         </Style>
+        <Style Selector="Border.grid-header-selectable">
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.grid-header-selectable:pointerover">
+            <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+        </Style>
     </UserControl.Styles>
 
     <Grid Background="{DynamicResource SurfaceBgBrush}">

@@ -236,6 +236,71 @@
         <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
     </Style>
 
+    <!-- Unified Connection List Item Styles (Top Bar Dropdown + Sidebar) -->
+    <Style Selector="Button.connection-item-btn">
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.connection-item-btn.connected">
+        <Setter Property="Background" Value="{DynamicResource ConnectionActiveBgBrush}" />
+    </Style>
+    <Style Selector="Button.connection-item-btn.connected /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ConnectionActiveBgBrush}" />
+    </Style>
+    <Style Selector="Button.connection-item-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+    <Style Selector="Button.connection-item-btn:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+
+    <Style Selector="ListBox.connections-list">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ListBox.connections-list > ListBoxItem">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <ContentPresenter Name="PART_ContentPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  Content="{TemplateBinding Content}"
+                                  Padding="{TemplateBinding Padding}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Border.connection-item-row">
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.connection-item-row.connected">
+        <Setter Property="Background" Value="{DynamicResource ConnectionActiveBgBrush}" />
+    </Style>
+    <Style Selector="ListBox.connections-list > ListBoxItem:selected Border.connection-item-row">
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    </Style>
+    <Style Selector="ListBox.connections-list > ListBoxItem:pointerover Border.connection-item-row">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+
     <!-- Integrated Title Bar Chrome Controls -->
     <Style Selector="Button.chrome-action-btn">
         <Setter Property="Padding" Value="8,0" />

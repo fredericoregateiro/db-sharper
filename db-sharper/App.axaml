@@ -17,6 +17,7 @@
             <SolidColorBrush x:Key="GridHeaderBgBrush" Color="#1D2027" />
             <SolidColorBrush x:Key="GridAltRowBrush" Color="#16181D" />
             <SolidColorBrush x:Key="GridSelectedBgBrush" Color="#223452" />
+            <SolidColorBrush x:Key="ConnectionActiveBgBrush" Color="#16FFFFFF" />
             <SolidColorBrush x:Key="GridDirtyBgBrush" Color="#453212" />
             <SolidColorBrush x:Key="GridInsertedBgBrush" Color="#133622" />
             <SolidColorBrush x:Key="GridDeletedBgBrush" Color="#3F181D" />

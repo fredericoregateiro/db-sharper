@@ -24,6 +24,38 @@
         Background="{DynamicResource AppBgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
 
+    <Window.Resources>
+        <DataTemplate x:Key="ConnectionRowContentTemplate" x:DataType="vm:ConnectionItemViewModel">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <Border Grid.Column="0"
+                        Width="8"
+                        Height="8"
+                        CornerRadius="4"
+                        Background="{Binding AccentBrush}"
+                        VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Text="{Binding Name}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Endpoint}"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Border Grid.Column="2"
+                        Background="{DynamicResource PanelHeaderBgBrush}"
+                        CornerRadius="3"
+                        Padding="5,1"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{Binding EngineBadge}"
+                               FontSize="10"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                </Border>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
     <Window.Styles>
         <Style Selector="ListBox.query-tabs">
             <Setter Property="Background" Value="Transparent" />
@@ -95,42 +127,11 @@
                                                 <ItemsControl ItemsSource="{Binding FilteredQuickConnections}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="vm:ConnectionItemViewModel">
-                                                            <Button Classes="flyout-item-btn" Click="OnQuickConnectionItemClick">
-                                                                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                                                                    <Border Grid.Column="0"
-                                                                            Width="8"
-                                                                            Height="8"
-                                                                            CornerRadius="4"
-                                                                            Background="{Binding AccentBrush}"
-                                                                            VerticalAlignment="Center" />
-                                                                    <StackPanel Grid.Column="1" Spacing="1">
-                                                                        <TextBlock Text="{Binding Name}"
-                                                                                   FontSize="12.5"
-                                                                                   FontWeight="SemiBold"
-                                                                                   TextTrimming="CharacterEllipsis" />
-                                                                        <TextBlock Text="{Binding Endpoint}"
-                                                                                   FontSize="11"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                                   TextTrimming="CharacterEllipsis" />
-                                                                    </StackPanel>
-                                                                    <Border Grid.Column="2"
-                                                                            Background="{DynamicResource PanelHeaderBgBrush}"
-                                                                            CornerRadius="3"
-                                                                            Padding="5,1"
-                                                                            VerticalAlignment="Center">
-                                                                        <TextBlock Text="{Binding EngineBadge}"
-                                                                                   FontSize="10"
-                                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                    </Border>
-                                                                    <TextBlock Grid.Column="3"
-                                                                               Text="✓"
-                                                                               FontSize="12"
-                                                                               FontWeight="Bold"
-                                                                               Foreground="{DynamicResource AccentBrush}"
-                                                                               IsVisible="{Binding IsConnected}"
-                                                                               VerticalAlignment="Center" />
-                                                                </Grid>
-                                                            </Button>
+                                                            <Button Classes="flyout-item-btn connection-item-btn"
+                                                                    Classes.connected="{Binding IsConnected}"
+                                                                    Click="OnQuickConnectionItemClick"
+                                                                    Content="{Binding}"
+                                                                    ContentTemplate="{StaticResource ConnectionRowContentTemplate}" />
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -720,54 +721,20 @@
 
                         <ListBox Grid.Row="1"
                                  x:Name="ConnectionsList"
+                                 Classes="connections-list"
                                  ItemsSource="{Binding Connections}"
                                  SelectedItem="{Binding SelectedConnection}"
-                                 Background="Transparent"
-                                 BorderThickness="0"
                                  DoubleTapped="OnConnectionDoubleTapped">
                             <ListBox.ContextMenu>
                                 <ContextMenu x:Name="ConnectionsContextMenu" Opening="OnConnectionsContextMenuOpening" />
                             </ListBox.ContextMenu>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ConnectionItemViewModel">
-                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="2,2">
-                                        <Border Grid.Column="0"
-                                                Width="8"
-                                                Height="8"
-                                                CornerRadius="4"
-                                                Background="{Binding AccentBrush}"
-                                                VerticalAlignment="Center" />
-
-                                        <StackPanel Grid.Column="1" Spacing="1">
-                                            <TextBlock Text="{Binding Name}"
-                                                       FontSize="12.5"
-                                                       FontWeight="SemiBold"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Endpoint}"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-
-                                        <Border Grid.Column="2"
-                                                Background="{DynamicResource PanelHeaderBgBrush}"
-                                                CornerRadius="3"
-                                                Padding="5,1"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding EngineBadge}"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
-                                        </Border>
-
-                                        <TextBlock Grid.Column="3"
-                                                   Text="✓"
-                                                   FontSize="12"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentBrush}"
-                                                   IsVisible="{Binding IsConnected}"
-                                                   VerticalAlignment="Center"
-                                                   ToolTip.Tip="Connected" />
-                                    </Grid>
+                                    <Border Classes="connection-item-row"
+                                            Classes.connected="{Binding IsConnected}">
+                                        <ContentControl Content="{Binding}"
+                                                        ContentTemplate="{StaticResource ConnectionRowContentTemplate}" />
+                                    </Border>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
@@ -1185,7 +1152,8 @@
                                                                     EditVersion="{Binding EditVersion}"
                                                                     GridFontFamily="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ResultGridFontFamily}"
                                                                     GridFontSize="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ResultGridFontSize}"
-                                                                    CsvExportOptions="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CsvExportOptions}" />
+                                                                    CsvExportOptions="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CsvExportOptions}"
+                                                                    DatabaseEngine="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ActiveEffectiveEngine}" />
 
                                     <ContentControl Grid.Row="1"
                                                     x:Name="JsonViewerHost"

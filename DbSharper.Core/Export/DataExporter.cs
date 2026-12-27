@@ -142,6 +142,247 @@ public static class DataExporter
         }
     }
 
+    public static string SelectionToTsv(
+        GridSelectionExportData data,
+        bool includeHeaders = false,
+        string nullDisplay = "NULL")
+    {
+        if (data.Columns.Count == 0 || data.Rows.Count == 0)
+            return string.Empty;
+
+        if (!includeHeaders && data.Rows.Count == 1 && data.Columns.Count == 1)
+        {
+            if (data.IsCellIncluded is not null && !data.IsCellIncluded(0, 0))
+                return string.Empty;
+
+            var singleRow = data.Rows[0];
+            var singleVal = singleRow.Length > 0 ? singleRow[0] : null;
+            return singleVal is null || singleVal is DBNull ? nullDisplay : FormatCellDisplay(singleVal);
+        }
+
+        var sb = new StringBuilder();
+        if (includeHeaders)
+        {
+            for (int c = 0; c < data.Columns.Count; c++)
+            {
+                if (c > 0)
+                    sb.Append('\t');
+                AppendTsvField(sb, data.Columns[c].Name);
+            }
+            sb.Append(Environment.NewLine);
+        }
+
+        for (int r = 0; r < data.Rows.Count; r++)
+        {
+            if (r > 0)
+                sb.Append(Environment.NewLine);
+
+            var row = data.Rows[r];
+            for (int c = 0; c < data.Columns.Count; c++)
+            {
+                if (c > 0)
+                    sb.Append('\t');
+
+                if (data.IsCellIncluded is not null && !data.IsCellIncluded(r, c))
+                    continue;
+
+                var val = c < row.Length ? row[c] : null;
+                var text = val is null || val is DBNull ? nullDisplay : FormatCellDisplay(val);
+                AppendTsvField(sb, text);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    public static string SelectionToCsv(
+        GridSelectionExportData data,
+        CsvExportOptions? options = null,
+        bool includeHeaders = true)
+    {
+        if (data.Columns.Count == 0 || data.Rows.Count == 0)
+            return string.Empty;
+
+        var opts = options ?? CsvExportOptions.Default;
+        char sep = opts.EffectiveSeparator[0];
+
+        using var sw = new StringWriter();
+        if (includeHeaders)
+            WriteCsvHeaderRow(sw, data.Columns, sep);
+
+        for (int r = 0; r < data.Rows.Count; r++)
+        {
+            var row = data.Rows[r];
+            for (int c = 0; c < data.Columns.Count; c++)
+            {
+                if (c > 0)
+                    sw.Write(sep);
+
+                if (data.IsCellIncluded is not null && !data.IsCellIncluded(r, c))
+                    continue;
+
+                var val = c < row.Length ? row[c] : null;
+                if (val is null || val is DBNull)
+                    continue;
+
+                var formatted = FormatCellDisplay(val);
+                bool forceQuote = opts.QuoteTextColumns && IsTextColumnValue(data.Columns[c], val);
+                WriteCsvField(sw, formatted, sep, forceQuote);
+            }
+            sw.WriteLine();
+        }
+
+        return sw.ToString().TrimEnd('\r', '\n');
+    }
+
+    public static string SelectionToJson(
+        GridSelectionExportData data,
+        bool indented = true,
+        bool relaxedEscaping = true)
+    {
+        if (data.Columns.Count == 0 || data.Rows.Count == 0)
+            return "[]";
+
+        using var ms = new MemoryStream();
+        var options = new JsonWriterOptions
+        {
+            Indented = indented,
+            Encoder = relaxedEscaping ? JavaScriptEncoder.UnsafeRelaxedJsonEscaping : null
+        };
+
+        using (var writer = new Utf8JsonWriter(ms, options))
+        {
+            writer.WriteStartArray();
+            for (int r = 0; r < data.Rows.Count; r++)
+            {
+                var row = data.Rows[r];
+                writer.WriteStartObject();
+                for (int c = 0; c < data.Columns.Count; c++)
+                {
+                    if (data.IsCellIncluded is not null && !data.IsCellIncluded(r, c))
+                        continue;
+
+                    var val = c < row.Length ? row[c] : null;
+                    WriteJsonProperty(writer, data.Columns[c].Name, val);
+                }
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
+    public static string SelectionToInsertSql(
+        GridSelectionExportData data,
+        DatabaseEngine engine,
+        string? schemaName,
+        string? tableName)
+    {
+        if (data.Columns.Count == 0 || data.Rows.Count == 0)
+            return string.Empty;
+
+        var targetTable = !string.IsNullOrWhiteSpace(tableName)
+            ? SqlDialectHelper.QualifyTable(engine, schemaName, tableName)
+            : SqlDialectHelper.QuoteIdentifier(engine, "exported_table");
+
+        string? uniformColsSql = null;
+        if (data.IsCellIncluded is null)
+            uniformColsSql = string.Join(", ", data.Columns.Select(c => SqlDialectHelper.QuoteIdentifier(engine, c.Name)));
+
+        var sb = new StringBuilder();
+        bool wroteLine = false;
+
+        for (int r = 0; r < data.Rows.Count; r++)
+        {
+            var row = data.Rows[r];
+            string colsSql;
+            string valsSql;
+
+            if (uniformColsSql is not null)
+            {
+                colsSql = uniformColsSql;
+                var vals = new string[data.Columns.Count];
+                for (int c = 0; c < data.Columns.Count; c++)
+                {
+                    var val = c < row.Length ? row[c] : null;
+                    vals[c] = SqlDialectHelper.FormatLiteral(engine, val);
+                }
+                valsSql = string.Join(", ", vals);
+            }
+            else
+            {
+                var cols = new List<string>(data.Columns.Count);
+                var vals = new List<string>(data.Columns.Count);
+                for (int c = 0; c < data.Columns.Count; c++)
+                {
+                    if (!data.IsCellIncluded!(r, c))
+                        continue;
+
+                    cols.Add(SqlDialectHelper.QuoteIdentifier(engine, data.Columns[c].Name));
+                    var val = c < row.Length ? row[c] : null;
+                    vals.Add(SqlDialectHelper.FormatLiteral(engine, val));
+                }
+
+                if (cols.Count == 0)
+                    continue;
+
+                colsSql = string.Join(", ", cols);
+                valsSql = string.Join(", ", vals);
+            }
+
+            if (wroteLine)
+                sb.Append(Environment.NewLine);
+
+            sb.Append("INSERT INTO ")
+                .Append(targetTable)
+                .Append(" (")
+                .Append(colsSql)
+                .Append(") VALUES (")
+                .Append(valsSql)
+                .Append(");");
+            wroteLine = true;
+        }
+
+        return sb.ToString();
+    }
+
+    public static string SelectionToSqlInClause(GridSelectionExportData data, DatabaseEngine engine)
+    {
+        if (data.Columns.Count != 1 || data.Rows.Count == 0)
+            return string.Empty;
+
+        var literals = new List<string>(data.Rows.Count);
+        for (int r = 0; r < data.Rows.Count; r++)
+        {
+            if (data.IsCellIncluded is not null && !data.IsCellIncluded(r, 0))
+                continue;
+
+            var row = data.Rows[r];
+            var val = row.Length > 0 ? row[0] : null;
+            if (val is null || val is DBNull)
+                continue;
+
+            literals.Add(SqlDialectHelper.FormatLiteral(engine, val));
+        }
+
+        return literals.Count == 0 ? string.Empty : $"({string.Join(", ", literals)})";
+    }
+
+    private static void AppendTsvField(StringBuilder sb, string field)
+    {
+        if (field.IndexOfAny(['\t', '\r', '\n', '"']) >= 0)
+        {
+            sb.Append('"');
+            sb.Append(field.Replace("\"", "\"\"", StringComparison.Ordinal));
+            sb.Append('"');
+        }
+        else
+        {
+            sb.Append(field);
+        }
+    }
+
     private static void WriteCsvHeaderRow(TextWriter writer, IReadOnlyList<QueryColumn> columns, char separator)
     {
         for (int i = 0; i < columns.Count; i++)
@@ -210,32 +451,39 @@ public static class DataExporter
         writer.WriteStartObject();
         for (int i = 0; i < columns.Count && i < row.Length; i++)
         {
-            var name = columns[i].Name;
-            var val = row[i];
-            if (val is null || val is DBNull)
-            {
-                writer.WriteNull(name);
-            }
-            else
-            {
-                switch (val)
-                {
-                    case bool b: writer.WriteBoolean(name, b); break;
-                    case int iv: writer.WriteNumber(name, iv); break;
-                    case long lv: writer.WriteNumber(name, lv); break;
-                    case short sv: writer.WriteNumber(name, sv); break;
-                    case sbyte sbv: writer.WriteNumber(name, sbv); break;
-                    case byte bv: writer.WriteNumber(name, bv); break;
-                    case ushort usv: writer.WriteNumber(name, usv); break;
-                    case uint uiv: writer.WriteNumber(name, uiv); break;
-                    case ulong ulv: writer.WriteNumber(name, ulv); break;
-                    case float fv when !float.IsNaN(fv) && !float.IsInfinity(fv): writer.WriteNumber(name, fv); break;
-                    case double dv when !double.IsNaN(dv) && !double.IsInfinity(dv): writer.WriteNumber(name, dv); break;
-                    case decimal mv: writer.WriteNumber(name, mv); break;
-                    default: writer.WriteString(name, FormatCellDisplay(val)); break;
-                }
-            }
+            WriteJsonProperty(writer, columns[i].Name, row[i]);
         }
         writer.WriteEndObject();
     }
+
+    private static void WriteJsonProperty(Utf8JsonWriter writer, string name, object? val)
+    {
+        if (val is null || val is DBNull)
+        {
+            writer.WriteNull(name);
+            return;
+        }
+
+        switch (val)
+        {
+            case bool b: writer.WriteBoolean(name, b); break;
+            case int iv: writer.WriteNumber(name, iv); break;
+            case long lv: writer.WriteNumber(name, lv); break;
+            case short sv: writer.WriteNumber(name, sv); break;
+            case sbyte sbv: writer.WriteNumber(name, sbv); break;
+            case byte bv: writer.WriteNumber(name, bv); break;
+            case ushort usv: writer.WriteNumber(name, usv); break;
+            case uint uiv: writer.WriteNumber(name, uiv); break;
+            case ulong ulv: writer.WriteNumber(name, ulv); break;
+            case float fv when !float.IsNaN(fv) && !float.IsInfinity(fv): writer.WriteNumber(name, fv); break;
+            case double dv when !double.IsNaN(dv) && !double.IsInfinity(dv): writer.WriteNumber(name, dv); break;
+            case decimal mv: writer.WriteNumber(name, mv); break;
+            default: writer.WriteString(name, FormatCellDisplay(val)); break;
+        }
+    }
 }
+
+public sealed record GridSelectionExportData(
+    IReadOnlyList<QueryColumn> Columns,
+    IReadOnlyList<object?[]> Rows,
+    Func<int, int, bool>? IsCellIncluded = null);

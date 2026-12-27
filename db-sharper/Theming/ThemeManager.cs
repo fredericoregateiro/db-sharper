@@ -186,6 +186,10 @@ public static class ThemeManager
             SetBrush(res, "GridHeaderBgBrush", palette.GridHeaderBg);
             SetBrush(res, "GridAltRowBrush", palette.GridAltRowBg);
             SetBrush(res, "GridSelectedBgBrush", palette.GridSelectedBg);
+            SetBrush(res, "ConnectionActiveBgBrush",
+                palette.BaseVariant == ThemeVariant.Light
+                    ? Color.Parse("#14000000")
+                    : Color.Parse("#16FFFFFF"));
             SetBrush(res, "GridDirtyBgBrush", palette.GridDirtyBg);
             SetBrush(res, "GridInsertedBgBrush", palette.GridInsertedBg);
             SetBrush(res, "GridDeletedBgBrush", palette.GridDeletedBg);

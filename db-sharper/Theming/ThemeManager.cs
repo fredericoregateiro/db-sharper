@@ -196,6 +196,45 @@ public static class ThemeManager
             SetBrush(res, "GridNullFgBrush", palette.GridNullFg);
             SetBrush(res, "EditorBgBrush", palette.EditorBg);
             SetBrush(res, "EditorFgBrush", palette.EditorFg);
+
+            bool isLight = palette.BaseVariant == ThemeVariant.Light;
+            bool isGruvbox = palette.Name.Equals("Gruvbox Dark", StringComparison.OrdinalIgnoreCase);
+
+            var highlight = isGruvbox ? Color.Parse("#83A598") : palette.Accent;
+            var paletteSurface = isGruvbox
+                ? Color.Parse("#2B2927")
+                : palette.SurfaceBg;
+            var paletteBorder = isGruvbox
+                ? Color.Parse("#4A4540")
+                : isLight
+                    ? Color.Parse("#CBD5E1")
+                    : Color.FromRgb(
+                        (byte)Math.Min(255, palette.BorderSubtle.R + 18),
+                        (byte)Math.Min(255, palette.BorderSubtle.G + 18),
+                        (byte)Math.Min(255, palette.BorderSubtle.B + 18));
+            var paletteDivider = isGruvbox ? Color.Parse("#3D3935") : palette.BorderSubtle;
+            var statusConnected = isGruvbox
+                ? Color.Parse("#B8BB26")
+                : isLight
+                    ? Color.Parse("#16A34A")
+                    : palette.SqlString;
+
+            SetBrush(res, "PaletteScrimBrush", isLight ? Color.Parse("#660F172A") : Color.Parse("#A8000000"));
+            SetBrush(res, "PaletteSurfaceBrush", paletteSurface);
+            SetBrush(res, "PaletteBorderBrush", paletteBorder);
+            SetBrush(res, "PaletteDividerBrush", paletteDivider);
+            SetBrush(res, "PaletteScopeActiveBgBrush", Color.FromArgb(isLight ? (byte)0x1F : (byte)0x26, highlight.R, highlight.G, highlight.B));
+            SetBrush(res, "PaletteScopeActiveBorderBrush", Color.FromArgb(0x88, highlight.R, highlight.G, highlight.B));
+            SetBrush(res, "PaletteScopeActiveFgBrush", highlight);
+            SetBrush(res, "PaletteRowHoverBrush", isLight ? Color.Parse("#0A000000") : Color.Parse("#0DFFFFFF"));
+            SetBrush(res, "PaletteRowSelectedBrush", isLight ? Color.Parse("#14000000") : Color.Parse("#18FFFFFF"));
+            SetBrush(res, "PaletteSelectionBarBrush", highlight);
+            SetBrush(res, "PaletteIconBoxBgBrush", isLight ? Color.Parse("#0A000000") : Color.Parse("#12FFFFFF"));
+            SetBrush(res, "PaletteIconBoxBorderBrush", isLight ? Color.Parse("#1C000000") : Color.Parse("#22FFFFFF"));
+            SetBrush(res, "PaletteKeycapBgBrush", isLight ? Color.Parse("#0A000000") : Color.Parse("#10FFFFFF"));
+            SetBrush(res, "PaletteKeycapBorderBrush", isLight ? Color.Parse("#26000000") : Color.Parse("#28FFFFFF"));
+            SetBrush(res, "PaletteStatusConnectedBrush", statusConnected);
+            SetBrush(res, "PaletteStatusIdleBrush", isLight ? Color.Parse("#9CA3AF") : Color.Parse("#7C7A76"));
         }
 
         ThemeChanged?.Invoke(palette);

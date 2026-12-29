@@ -25,6 +25,24 @@
             <SolidColorBrush x:Key="EditorBgBrush" Color="#14161A" />
             <SolidColorBrush x:Key="EditorFgBrush" Color="#E6E9EF" />
 
+            <!-- Command Palette Brushes -->
+            <SolidColorBrush x:Key="PaletteScrimBrush" Color="#A8000000" />
+            <SolidColorBrush x:Key="PaletteSurfaceBrush" Color="#1E2026" />
+            <SolidColorBrush x:Key="PaletteBorderBrush" Color="#343946" />
+            <SolidColorBrush x:Key="PaletteDividerBrush" Color="#2B2F3A" />
+            <SolidColorBrush x:Key="PaletteScopeActiveBgBrush" Color="#243B82F6" />
+            <SolidColorBrush x:Key="PaletteScopeActiveBorderBrush" Color="#803B82F6" />
+            <SolidColorBrush x:Key="PaletteScopeActiveFgBrush" Color="#60A5FA" />
+            <SolidColorBrush x:Key="PaletteRowHoverBrush" Color="#0DFFFFFF" />
+            <SolidColorBrush x:Key="PaletteRowSelectedBrush" Color="#18FFFFFF" />
+            <SolidColorBrush x:Key="PaletteSelectionBarBrush" Color="#3B82F6" />
+            <SolidColorBrush x:Key="PaletteIconBoxBgBrush" Color="#12FFFFFF" />
+            <SolidColorBrush x:Key="PaletteIconBoxBorderBrush" Color="#22FFFFFF" />
+            <SolidColorBrush x:Key="PaletteKeycapBgBrush" Color="#10FFFFFF" />
+            <SolidColorBrush x:Key="PaletteKeycapBorderBrush" Color="#28FFFFFF" />
+            <SolidColorBrush x:Key="PaletteStatusConnectedBrush" Color="#84CC16" />
+            <SolidColorBrush x:Key="PaletteStatusIdleBrush" Color="#6B7280" />
+
             <!-- Compatibility bridge: AvaloniaEdit 12 Fluent theme expects Fluent v1's ToolTipBorderThemeThickness
                  (renamed to ToolTipThemeBorderThickness in Avalonia.Themes.Fluent2). -->
             <Thickness x:Key="ToolTipBorderThemeThickness">1</Thickness>

@@ -631,4 +631,111 @@
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Padding" Value="8,5" />
     </Style>
+
+    <!-- Command Palette Overlay Styles -->
+    <Style Selector="TextBox.palette-search">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="TextBox.palette-search:pointerover /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.palette-search:focus /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.palette-search /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector="Button.palette-scope-btn">
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.palette-scope-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource PaletteRowHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.palette-scope-btn.active">
+        <Setter Property="Background" Value="{DynamicResource PaletteScopeActiveBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PaletteScopeActiveBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource PaletteScopeActiveFgBrush}" />
+        <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector="Button.palette-scope-btn.active:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource PaletteScopeActiveBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PaletteScopeActiveBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource PaletteScopeActiveFgBrush}" />
+    </Style>
+
+    <Style Selector="Border.palette-row">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="Margin" Value="8,1.5" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Border.palette-row:pointerover">
+        <Setter Property="Background" Value="{DynamicResource PaletteRowHoverBrush}" />
+    </Style>
+    <Style Selector="Border.palette-row.selected">
+        <Setter Property="Background" Value="{DynamicResource PaletteRowSelectedBrush}" />
+    </Style>
+    <Style Selector="Border.palette-row.selected:pointerover">
+        <Setter Property="Background" Value="{DynamicResource PaletteRowSelectedBrush}" />
+    </Style>
+
+    <Style Selector="Border.palette-icon-box">
+        <Setter Property="Width" Value="30" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="CornerRadius" Value="7" />
+        <Setter Property="Background" Value="{DynamicResource PaletteIconBoxBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PaletteIconBoxBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style Selector="Border.palette-keycap">
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Padding" Value="6,2" />
+        <Setter Property="MinWidth" Value="22" />
+        <Setter Property="Background" Value="{DynamicResource PaletteKeycapBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PaletteKeycapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="Button.palette-keycap-btn">
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Background" Value="{DynamicResource PaletteKeycapBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PaletteKeycapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.palette-keycap-btn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource PaletteRowHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
 </Styles>

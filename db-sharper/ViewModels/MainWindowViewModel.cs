@@ -62,6 +62,8 @@ public partial class MainWindowViewModel : ObservableObject
     public IDatabaseSession? ActiveSession { get; private set; }
     public ConnectionProfile? ActiveProfile => ActiveSession?.Profile;
     public DatabaseSchema? CurrentSchema { get; private set; }
+    internal SchemaSearchIndex? SchemaSearchIndex => _schemaSearchIndex;
+    public CommandPaletteViewModel CommandPalette { get; }
 
     public ObservableCollection<ConnectionGroupItemViewModel> ConnectionGroups { get; } = [];
     public ObservableCollection<ConnectionItemViewModel> Connections { get; } = [];
@@ -414,6 +416,7 @@ public partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(AppStorageService storage)
     {
         _storage = storage;
+        CommandPalette = new CommandPaletteViewModel(this);
         ConnectionGroups.CollectionChanged += (_, _) =>
         {
             if (!_isLoadingState)
@@ -920,6 +923,11 @@ public partial class MainWindowViewModel : ObservableObject
             _isSyncingConnectionSelection = false;
         }
     }
+
+    [RelayCommand]
+    public void OpenCommandPalette() => CommandPalette.Open(CommandPaletteScope.All);
+
+    public void OpenCommandPaletteInScope(CommandPaletteScope scope) => CommandPalette.Open(scope);
 
     [RelayCommand]
     private void ToggleSidebar() => IsSidebarVisible = !IsSidebarVisible;
@@ -2029,9 +2037,12 @@ public partial class MainWindowViewModel : ObservableObject
         NotifyTabSqlChanged(tab);
     }
 
-    public async Task OpenObjectDdlInNewTabAsync(SchemaTreeNodeViewModel? node)
+    public Task OpenObjectDdlInNewTabAsync(SchemaTreeNodeViewModel? node) =>
+        OpenObjectDdlInNewTabAsync(node?.ToSchemaObjectRef());
+
+    public async Task OpenObjectDdlInNewTabAsync(SchemaObjectRef? target)
     {
-        if (ActiveSession is null || node?.ToSchemaObjectRef() is not { } target)
+        if (ActiveSession is null || target is null)
             return;
 
         GlobalStatus = $"Loading SQL for {target.Name}...";
@@ -2077,6 +2088,12 @@ public partial class MainWindowViewModel : ObservableObject
         Tabs.Add(tab);
         ActiveTab = tab;
         NotifyTabSqlChanged(tab);
+    }
+
+    internal IReadOnlyList<QueryHistoryEntry> GetAllHistorySnapshot()
+    {
+        EnsureHistoryLoaded();
+        return _allHistory;
     }
 
     private void EnsureHistoryLoaded()

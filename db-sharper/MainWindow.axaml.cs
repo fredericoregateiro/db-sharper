@@ -44,6 +44,13 @@ public partial class MainWindow : Window
         DataContextChanged += (_, _) => WireViewModel();
         Opened += OnWindowOpened;
         KeyDown += OnWindowKeyDown;
+        AddHandler(KeyDownEvent, OnWindowPreviewKeyDown, RoutingStrategies.Tunnel);
+
+        CommandPaletteOverlay.PaletteClosed += (_, _) =>
+        {
+            if (DataContext is MainWindowViewModel vm && !vm.IsSettingsOpen && vm.ActiveTab is not null)
+                Dispatcher.UIThread.Post(() => SqlEditor.FocusEditor(), DispatcherPriority.Background);
+        };
 
         ResultGrid.CellEditCommitted += (_, args) =>
         {
@@ -1518,6 +1525,53 @@ public partial class MainWindow : Window
         AccessModePickerButton.Flyout?.Hide();
         if (vm is not null)
             await vm.SetActiveAccessModeAsync(AccessMode.Full);
+    }
+
+    private void OnWindowPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+
+        if (e.Key == Key.K && e.KeyModifiers == primary)
+        {
+            if (vm.CommandPalette.IsOpen)
+                vm.CommandPalette.Close();
+            else
+                vm.CommandPalette.Open(CommandPaletteScope.All);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.P && e.KeyModifiers == (primary | KeyModifiers.Shift))
+        {
+            vm.CommandPalette.Open(CommandPaletteScope.Commands);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.P && e.KeyModifiers == primary)
+        {
+            vm.CommandPalette.Open(CommandPaletteScope.Objects);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.N && e.KeyModifiers == (primary | KeyModifiers.Shift))
+        {
+            if (vm.CommandPalette.IsOpen)
+                vm.CommandPalette.Close();
+            vm.NewConnectionCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && vm.CommandPalette.IsOpen)
+        {
+            vm.CommandPalette.Close();
+            e.Handled = true;
+        }
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)

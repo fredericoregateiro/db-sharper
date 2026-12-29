@@ -23,6 +23,11 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (DbSharper.Core.Ssh.SshAskPassHelper.TryHandleIfInvoked())
+            return;
+
+        DbSharper.Core.Ssh.SshAskPassHelper.SelfExecutablePath = Environment.ProcessPath;
+
         bool forceNewWindow = Array.Exists(
             args,
             a => string.Equals(a, "--new-window", StringComparison.OrdinalIgnoreCase));

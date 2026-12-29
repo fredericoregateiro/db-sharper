@@ -1,8 +1,10 @@
 using System.Data;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using DbSharper.Core.Models;
 using DbSharper.Core.Sql;
+using DbSharper.Core.Ssh;
 using MySqlConnector;
 
 namespace DbSharper.Core.Providers;
@@ -85,27 +87,51 @@ public sealed class MySqlProvider(DatabaseEngine engine = DatabaseEngine.MySql) 
         return userDbs;
     }
 
-    public async Task TestConnectionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default)
+    [OverloadResolutionPriority(1)]
+    public Task TestConnectionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default) =>
+        TestConnectionAsync(profile, new ConnectionSecrets(DatabasePassword: passwordOverride), ct);
+
+    public async Task TestConnectionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default)
     {
-        await using var conn = new MySqlConnection(BuildConnectionString(profile, passwordOverride));
+        await using var tunnel = await SshTunnelManager.OpenIfEnabledAsync(profile, secrets, ct).ConfigureAwait(false);
+        var effectiveProfile = tunnel?.CreateTunneledProfile(profile) ?? profile;
+        await using var conn = new MySqlConnection(BuildConnectionString(effectiveProfile, secrets?.DatabasePassword));
         await conn.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT 1";
         await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default)
+    [OverloadResolutionPriority(1)]
+    public Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default) =>
+        OpenSessionAsync(profile, new ConnectionSecrets(DatabasePassword: passwordOverride), ct);
+
+    public async Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default)
     {
-        var conn = new MySqlConnection(BuildConnectionString(profile, passwordOverride));
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        return new MySqlSession(profile, passwordOverride, conn);
+        var tunnel = await SshTunnelManager.OpenIfEnabledAsync(profile, secrets, ct).ConfigureAwait(false);
+        var effectiveProfile = tunnel?.CreateTunneledProfile(profile) ?? profile;
+        var conn = new MySqlConnection(BuildConnectionString(effectiveProfile, secrets?.DatabasePassword));
+        try
+        {
+            await conn.OpenAsync(ct).ConfigureAwait(false);
+            return new MySqlSession(profile, effectiveProfile, secrets?.DatabasePassword, conn, tunnel);
+        }
+        catch
+        {
+            await conn.DisposeAsync().ConfigureAwait(false);
+            if (tunnel is not null)
+                await tunnel.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 }
 
 internal sealed class MySqlSession : IDatabaseSession
 {
     private MySqlConnection _connection;
+    private readonly ConnectionProfile _effectiveProfile;
     private readonly string? _password;
+    private readonly SshTunnelLease? _tunnel;
     private readonly TableMetadataCache _metadataCache = new();
 
     public ConnectionProfile Profile { get; }
@@ -117,11 +143,18 @@ internal sealed class MySqlSession : IDatabaseSession
             : DatabaseEngine.MySql;
     public bool SupportsDatabaseSwitching => true;
 
-    public MySqlSession(ConnectionProfile profile, string? password, MySqlConnection connection)
+    public MySqlSession(
+        ConnectionProfile profile,
+        ConnectionProfile effectiveProfile,
+        string? password,
+        MySqlConnection connection,
+        SshTunnelLease? tunnel)
     {
         Profile = profile;
+        _effectiveProfile = effectiveProfile;
         _password = password;
         _connection = connection;
+        _tunnel = tunnel;
         CurrentDatabase = !string.IsNullOrWhiteSpace(connection.Database)
             ? connection.Database
             : profile.Database.Trim();
@@ -133,7 +166,7 @@ internal sealed class MySqlSession : IDatabaseSession
             return;
 
         await _connection.DisposeAsync().ConfigureAwait(false);
-        var conn = new MySqlConnection(MySqlProvider.BuildConnectionString(Profile, _password, CurrentDatabase));
+        var conn = new MySqlConnection(MySqlProvider.BuildConnectionString(_effectiveProfile, _password, CurrentDatabase));
         await conn.OpenAsync(ct).ConfigureAwait(false);
         _connection = conn;
     }
@@ -166,7 +199,7 @@ internal sealed class MySqlSession : IDatabaseSession
         }
         else
         {
-            var newConn = new MySqlConnection(MySqlProvider.BuildConnectionString(Profile, _password, target));
+            var newConn = new MySqlConnection(MySqlProvider.BuildConnectionString(_effectiveProfile, _password, target));
             await newConn.OpenAsync(ct).ConfigureAwait(false);
             var oldConn = _connection;
             _connection = newConn;
@@ -896,5 +929,10 @@ internal sealed class MySqlSession : IDatabaseSession
         }
     }
 
-    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _connection.DisposeAsync().ConfigureAwait(false);
+        if (_tunnel is not null)
+            await _tunnel.DisposeAsync().ConfigureAwait(false);
+    }
 }

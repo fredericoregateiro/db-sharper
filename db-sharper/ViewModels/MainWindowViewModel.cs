@@ -63,19 +63,25 @@ public partial class MainWindowViewModel : ObservableObject
     public ConnectionProfile? ActiveProfile => ActiveSession?.Profile;
     public DatabaseSchema? CurrentSchema { get; private set; }
 
+    public ObservableCollection<ConnectionGroupItemViewModel> ConnectionGroups { get; } = [];
     public ObservableCollection<ConnectionItemViewModel> Connections { get; } = [];
-    public ObservableCollection<ConnectionItemViewModel> FilteredQuickConnections { get; } = [];
+    public BulkObservableCollection<ConnectionTreeRowViewModel> ConnectionTree { get; } = [];
+    public ObservableCollection<QuickConnectionRowViewModel> FilteredQuickConnectionRows { get; } = [];
     public ObservableCollection<string> AvailableDatabases { get; } = [];
     public ObservableCollection<DatabaseOptionViewModel> FilteredDatabases { get; } = [];
     public BulkObservableCollection<SchemaTreeNodeViewModel> SchemaTree { get; } = [];
     public ObservableCollection<QueryTabViewModel> Tabs { get; } = [];
     public ObservableCollection<QueryHistoryEntry> FilteredHistory { get; } = [];
     private readonly List<QueryHistoryEntry> _allHistory = [];
+    private bool _isSyncingConnectionSelection;
 
     public IReadOnlyList<string> ThemeNames { get; } = ThemeManager.Palettes.Select(p => p.Name).ToList();
 
     [ObservableProperty]
     public partial ConnectionItemViewModel? SelectedConnection { get; set; }
+
+    [ObservableProperty]
+    public partial ConnectionTreeRowViewModel? SelectedConnectionTreeRow { get; set; }
 
     [ObservableProperty]
     public partial QueryTabViewModel? ActiveTab { get; set; }
@@ -252,7 +258,7 @@ public partial class MainWindowViewModel : ObservableObject
     public bool IsDatabasePromptState => HasActiveConnection && SupportsDatabaseSwitching && !HasActiveDatabase;
     public bool HasAvailableDatabases => AvailableDatabases.Count > 0;
     public bool HasFilteredDatabases => FilteredDatabases.Count > 0;
-    public bool HasFilteredQuickConnections => FilteredQuickConnections.Count > 0;
+    public bool HasFilteredQuickConnections => FilteredQuickConnectionRows.Any(r => r.IsConnection);
 
     public string QuickConnectionLabel => ActiveProfile?.Name ?? "Select connection";
     public string QuickDatabaseLabel => ActiveProfile is null
@@ -383,7 +389,8 @@ public partial class MainWindowViewModel : ObservableObject
 
     // UI dialog hooks injected by MainWindow
     public Func<ConnectionDialogViewModel, Task<ConnectionProfile?>>? ShowConnectionDialogAsync { get; set; }
-    public Func<string, Task<string?>>? PromptPasswordAsync { get; set; }
+    public Func<GroupNameDialogViewModel, Task<string?>>? ShowGroupNameDialogAsync { get; set; }
+    public Func<string, bool, bool, string, Task<CredentialsPromptResult?>>? PromptCredentialsAsync { get; set; }
     public Func<string, string, Task<bool>>? ConfirmSqlPreviewAsync { get; set; }
     public Func<string, string, string, Task<bool>>? ConfirmDestructiveSqlAsync { get; set; }
     public Func<string, string, Task<string?>>? PickSaveExportPathAsync { get; set; }
@@ -407,10 +414,16 @@ public partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(AppStorageService storage)
     {
         _storage = storage;
+        ConnectionGroups.CollectionChanged += (_, _) =>
+        {
+            if (!_isLoadingState)
+                RefreshConnectionGroupsAndTree();
+        };
         Connections.CollectionChanged += (_, _) =>
         {
             RefreshConnectionOrderState();
-            RebuildFilteredQuickConnections();
+            if (!_isLoadingState)
+                RefreshConnectionGroupsAndTree();
         };
         LoadInitialState();
     }
@@ -452,10 +465,29 @@ public partial class MainWindowViewModel : ObservableObject
             CliTools = settings.CliTools.Clone();
             ThemeManager.ApplyTheme(SelectedThemeName);
 
+            foreach (var group in _storage.LoadConnectionGroups())
+                ConnectionGroups.Add(new ConnectionGroupItemViewModel(group));
+
             foreach (var profile in _storage.LoadConnections())
                 Connections.Add(new ConnectionItemViewModel(profile));
+
+            _workspaceSession = _storage.LoadSession();
+            if (_workspaceSession.CollapsedConnectionGroupIds is { Count: > 0 })
+            {
+                var collapsed = new HashSet<string>(_workspaceSession.CollapsedConnectionGroupIds, StringComparer.OrdinalIgnoreCase);
+                foreach (var groupVm in ConnectionGroups)
+                    groupVm.IsExpanded = !collapsed.Contains(groupVm.Id);
+            }
+
+            if (ConnectionGrouping.SanitizeOrphanedGroupIds(
+                ConnectionGroups.Select(g => g.Group),
+                Connections.Select(c => c.Profile)))
+            {
+                PersistConnections();
+            }
+
             RefreshConnectionOrderState();
-            RebuildFilteredQuickConnections();
+            RefreshConnectionGroupsAndTree();
 
             if (ShowHistoryDrawer)
             {
@@ -463,7 +495,6 @@ public partial class MainWindowViewModel : ObservableObject
                 RebuildFilteredHistory();
             }
 
-            _workspaceSession = _storage.LoadSession();
             if (_workspaceSession.LastDatabasesByConnection is { Count: > 0 })
             {
                 foreach (var kv in _workspaceSession.LastDatabasesByConnection)
@@ -515,7 +546,7 @@ public partial class MainWindowViewModel : ObservableObject
             return;
 
         var conn = Connections.FirstOrDefault(c => c.Id == _workspaceSession.ActiveConnectionId);
-        if (conn is not null && !conn.Profile.PromptForPassword)
+        if (conn is not null && !conn.Profile.RequiresPasswordPromptOnConnect)
             await ConnectAsync(conn);
     }
 
@@ -856,6 +887,40 @@ public partial class MainWindowViewModel : ObservableObject
     partial void OnConnectionQuickFilterChanged(string value) => RebuildFilteredQuickConnections();
     partial void OnActiveDatabaseChanged(string value) => NotifyConnectionMetadataChanged();
 
+    partial void OnSelectedConnectionTreeRowChanged(ConnectionTreeRowViewModel? value)
+    {
+        if (_isSyncingConnectionSelection)
+            return;
+
+        _isSyncingConnectionSelection = true;
+        try
+        {
+            SelectedConnection = value?.Connection;
+        }
+        finally
+        {
+            _isSyncingConnectionSelection = false;
+        }
+    }
+
+    partial void OnSelectedConnectionChanged(ConnectionItemViewModel? value)
+    {
+        if (_isSyncingConnectionSelection)
+            return;
+
+        _isSyncingConnectionSelection = true;
+        try
+        {
+            SelectedConnectionTreeRow = value is null
+                ? null
+                : ConnectionTree.FirstOrDefault(r => r.Connection is not null && ReferenceEquals(r.Connection, value));
+        }
+        finally
+        {
+            _isSyncingConnectionSelection = false;
+        }
+    }
+
     [RelayCommand]
     private void ToggleSidebar() => IsSidebarVisible = !IsSidebarVisible;
 
@@ -894,7 +959,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         var vm = new BackupDatabaseDialogViewModel(_storage, Connections, CliTools, EffectiveBackupDirectory, conn, db)
         {
-            PromptPasswordAsync = PromptPasswordAsync,
+            PromptCredentialsAsync = PromptCredentialsAsync,
             OpenPathInExplorer = OpenPathInExplorer
         };
 
@@ -919,7 +984,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         var vm = new RestoreBackupDialogViewModel(_storage, Connections, CliTools, conn, db)
         {
-            PromptPasswordAsync = PromptPasswordAsync,
+            PromptCredentialsAsync = PromptCredentialsAsync,
             ConfirmDestructiveSqlAsync = ConfirmDestructiveSqlAsync
         };
 
@@ -950,7 +1015,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         var vm = new CopyDatabaseDialogViewModel(_storage, Connections, CliTools, conn, db)
         {
-            PromptPasswordAsync = PromptPasswordAsync,
+            PromptCredentialsAsync = PromptCredentialsAsync,
             ConfirmDestructiveSqlAsync = ConfirmDestructiveSqlAsync
         };
 
@@ -1015,29 +1080,16 @@ public partial class MainWindowViewModel : ObservableObject
             }
         }
 
-        string? password = null;
-        if (effectiveEngine != DatabaseEngine.Sqlite)
-        {
-            if (connection.Profile.PromptForPassword)
-            {
-                if (PromptPasswordAsync is null)
-                    return;
-
-                password = await PromptPasswordAsync(connection.Name);
-                if (password is null)
-                    return;
-            }
-            else
-            {
-                password = _storage.DecryptPassword(connection.Profile);
-            }
-        }
+        var secrets = await ResolveConnectionSecretsAsync(connection);
+        if (secrets is null)
+            return;
 
         var request = new DatabaseMaintenanceRequest
         {
             Profile = connection.Profile,
             EffectiveEngine = effectiveEngine,
-            Password = password,
+            Password = secrets.DatabasePassword,
+            Secrets = secrets,
             DatabaseName = dbName,
             SchemaName = schemaName,
             TableName = tableName,
@@ -1188,21 +1240,274 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task NewConnectionAsync()
+    private Task NewConnectionAsync() => NewConnectionInGroupAsync(null);
+
+    public async Task NewConnectionInGroupAsync(ConnectionGroupItemViewModel? targetGroup)
     {
         if (ShowConnectionDialogAsync is null)
             return;
 
-        var vm = new ConnectionDialogViewModel();
+        var vm = new ConnectionDialogViewModel(
+            groups: [.. ConnectionGroups.Select(g => g.Group)],
+            initialGroupId: targetGroup?.Id)
+        {
+            CreateGroupAsync = NewConnectionGroupAsync
+        };
         var result = await ShowConnectionDialogAsync(vm);
         if (result is null)
             return;
 
         _storage.SetEncryptedPassword(result, vm.GetPlainPasswordOrNull());
+        _storage.SetEncryptedSshSecrets(result, vm.GetPlainSshPasswordOrNull(), vm.GetPlainSshPassphraseOrNull());
+
+        if (!string.IsNullOrWhiteSpace(result.GroupId)
+            && ConnectionGroups.FirstOrDefault(g => string.Equals(g.Id, result.GroupId, StringComparison.OrdinalIgnoreCase)) is { IsExpanded: false } destGroup)
+        {
+            SetConnectionGroupExpanded(destGroup, true);
+        }
+
         var item = new ConnectionItemViewModel(result);
         Connections.Add(item);
         PersistConnections();
         await ConnectAsync(item);
+    }
+
+    [RelayCommand]
+    public async Task<ConnectionGroup?> NewConnectionGroupAsync()
+    {
+        if (ShowGroupNameDialogAsync is null)
+            return null;
+
+        var dialogVm = new GroupNameDialogViewModel(
+            title: "New Connection Group",
+            promptText: "Group name:",
+            confirmButtonText: "Create",
+            initialName: string.Empty,
+            validateName: candidate =>
+                ConnectionGrouping.ValidateGroupName(candidate, ConnectionGroups.Select(g => g.Group)).ErrorMessage);
+
+        var name = await ShowGroupNameDialogAsync(dialogVm);
+        var (isValid, normalized, error) = ConnectionGrouping.ValidateGroupName(
+            name,
+            ConnectionGroups.Select(g => g.Group));
+        if (!isValid || normalized is null)
+        {
+            if (name is not null && !string.IsNullOrWhiteSpace(error))
+                GlobalStatus = error;
+            return null;
+        }
+
+        var group = new ConnectionGroup { Name = normalized };
+        var groupVm = new ConnectionGroupItemViewModel(group);
+        ConnectionGroups.Add(groupVm);
+        PersistConnectionGroups();
+        RefreshConnectionGroupsAndTree();
+        GlobalStatus = $"Created group '{normalized}'.";
+        return group;
+    }
+
+    public async Task<bool> RenameConnectionGroupAsync(ConnectionGroupItemViewModel? groupVm)
+    {
+        if (groupVm is null || ShowGroupNameDialogAsync is null)
+            return false;
+
+        var dialogVm = new GroupNameDialogViewModel(
+            title: "Rename Connection Group",
+            promptText: "Group name:",
+            confirmButtonText: "Save",
+            initialName: groupVm.Name,
+            validateName: candidate =>
+                ConnectionGrouping.ValidateGroupName(candidate, ConnectionGroups.Select(g => g.Group), groupVm.Id).ErrorMessage);
+
+        var name = await ShowGroupNameDialogAsync(dialogVm);
+        if (name is null)
+            return false;
+
+        var (isValid, normalized, error) = ConnectionGrouping.ValidateGroupName(
+            name,
+            ConnectionGroups.Select(g => g.Group),
+            groupVm.Id);
+        if (!isValid || normalized is null)
+        {
+            if (!string.IsNullOrWhiteSpace(error))
+                GlobalStatus = error;
+            return false;
+        }
+
+        groupVm.Group.Name = normalized;
+        groupVm.NotifyMetadataChanged();
+        PersistConnectionGroups();
+        RefreshConnectionGroupsAndTree();
+        GlobalStatus = $"Renamed group to '{normalized}'.";
+        return true;
+    }
+
+    public (bool Success, string Message) TryDeleteConnectionGroup(ConnectionGroupItemViewModel? groupVm)
+    {
+        if (groupVm is null)
+            return (false, "No group selected.");
+
+        if (!ConnectionGrouping.CanDeleteGroup(groupVm.Id, Connections.Select(c => c.Profile), out int associatedCount))
+        {
+            var blocked = ConnectionGrouping.GetDeleteBlockedMessage(groupVm.Name, associatedCount);
+            GlobalStatus = blocked;
+            return (false, blocked);
+        }
+
+        var deletedName = groupVm.Name;
+        ConnectionGroups.Remove(groupVm);
+        _workspaceSession.CollapsedConnectionGroupIds.RemoveAll(
+            id => string.Equals(id, groupVm.Id, StringComparison.OrdinalIgnoreCase));
+        PersistConnectionGroups();
+        _storage.SaveSession(_workspaceSession);
+        var msg = $"Deleted group '{deletedName}'.";
+        GlobalStatus = msg;
+        return (true, msg);
+    }
+
+    public void ToggleConnectionGroupExpanded(ConnectionGroupItemViewModel? groupVm)
+    {
+        if (groupVm is null)
+            return;
+
+        SetConnectionGroupExpanded(groupVm, !groupVm.IsExpanded);
+    }
+
+    public void SetConnectionGroupExpanded(ConnectionGroupItemViewModel? groupVm, bool expand)
+    {
+        if (groupVm is null || groupVm.IsExpanded == expand)
+            return;
+
+        groupVm.IsExpanded = expand;
+        SyncCollapsedGroupIdsIntoSession();
+        _storage.SaveSession(_workspaceSession);
+        RebuildConnectionTree();
+    }
+
+    public bool MoveConnectionGroup(int sourceIndex, int targetIndex)
+    {
+        if (!ConnectionOrdering.TryComputeMoveIndex(ConnectionGroups.Count, sourceIndex, targetIndex, out var destinationIndex))
+            return false;
+
+        ConnectionGroups.Move(sourceIndex, destinationIndex);
+        PersistConnectionGroups();
+        return true;
+    }
+
+    public bool MoveConnectionGroupUp(ConnectionGroupItemViewModel? groupVm)
+    {
+        if (groupVm is null)
+            return false;
+
+        int idx = ConnectionGroups.IndexOf(groupVm);
+        return MoveConnectionGroup(idx, idx - 1);
+    }
+
+    public bool MoveConnectionGroupDown(ConnectionGroupItemViewModel? groupVm)
+    {
+        if (groupVm is null)
+            return false;
+
+        int idx = ConnectionGroups.IndexOf(groupVm);
+        return MoveConnectionGroup(idx, idx + 1);
+    }
+
+    public bool MoveConnectionGroupTo(
+        ConnectionGroupItemViewModel? source,
+        ConnectionGroupItemViewModel? target,
+        bool insertAfter)
+    {
+        if (source is null || target is null)
+            return false;
+
+        int sourceIdx = ConnectionGroups.IndexOf(source);
+        int targetIdx = ConnectionGroups.IndexOf(target);
+        if (!ConnectionOrdering.TryComputeDropTargetIndex(ConnectionGroups.Count, sourceIdx, targetIdx, insertAfter, out var destIdx))
+            return false;
+
+        return MoveConnectionGroup(sourceIdx, destIdx);
+    }
+
+    public void AssignConnectionToGroup(ConnectionItemViewModel? connection, string? groupId)
+    {
+        if (connection is null)
+            return;
+
+        var normalizedGroupId = string.IsNullOrWhiteSpace(groupId) ? null : groupId.Trim();
+        ConnectionGroupItemViewModel? targetGroup = null;
+        if (normalizedGroupId is not null)
+        {
+            targetGroup = ConnectionGroups.FirstOrDefault(
+                g => string.Equals(g.Id, normalizedGroupId, StringComparison.OrdinalIgnoreCase));
+            if (targetGroup is null)
+                return;
+
+            normalizedGroupId = targetGroup.Id;
+        }
+
+        if (string.Equals(connection.Profile.GroupId, normalizedGroupId, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        connection.Profile.GroupId = normalizedGroupId;
+        connection.NotifyMetadataChanged();
+
+        if (targetGroup is { IsExpanded: false })
+        {
+            targetGroup.IsExpanded = true;
+            SyncCollapsedGroupIdsIntoSession();
+            _storage.SaveSession(_workspaceSession);
+        }
+
+        PersistConnections();
+        RefreshConnectionGroupsAndTree();
+        GlobalStatus = targetGroup is null
+            ? $"Moved '{connection.Name}' out of group."
+            : $"Moved '{connection.Name}' to '{targetGroup.Name}'.";
+    }
+
+    public async Task MoveConnectionToNewGroupAsync(ConnectionItemViewModel? connection)
+    {
+        if (connection is null)
+            return;
+
+        var created = await NewConnectionGroupAsync();
+        if (created is not null)
+            AssignConnectionToGroup(connection, created.Id);
+    }
+
+    public bool DropConnectionOnConnection(
+        ConnectionItemViewModel? source,
+        ConnectionItemViewModel? target,
+        bool insertAfter)
+    {
+        if (source is null || target is null || ReferenceEquals(source, target))
+            return false;
+
+        bool groupChanged = !string.Equals(source.Profile.GroupId, target.Profile.GroupId, StringComparison.OrdinalIgnoreCase);
+        if (groupChanged)
+        {
+            source.Profile.GroupId = target.Profile.GroupId;
+            source.NotifyMetadataChanged();
+        }
+
+        bool moved = MoveConnectionTo(source, target, insertAfter);
+        if (!moved && groupChanged)
+        {
+            PersistConnections();
+            RefreshConnectionGroupsAndTree();
+        }
+
+        if (groupChanged)
+        {
+            var destGroup = string.IsNullOrWhiteSpace(target.Profile.GroupId)
+                ? null
+                : ConnectionGroups.FirstOrDefault(g => string.Equals(g.Id, target.Profile.GroupId, StringComparison.OrdinalIgnoreCase));
+            GlobalStatus = destGroup is null
+                ? $"Moved '{source.Name}' out of group."
+                : $"Moved '{source.Name}' to '{destGroup.Name}'.";
+        }
+
+        return moved || groupChanged;
     }
 
     [RelayCommand]
@@ -1212,7 +1517,18 @@ public partial class MainWindowViewModel : ObservableObject
             return;
 
         var decrypted = _storage.DecryptPassword(item.Profile);
-        var vm = new ConnectionDialogViewModel(item.Profile, decrypted);
+        var decryptedSshPw = _storage.DecryptSshPassword(item.Profile);
+        var decryptedSshPassphrase = _storage.DecryptSshPassphrase(item.Profile);
+        var vm = new ConnectionDialogViewModel(
+            item.Profile,
+            decrypted,
+            decryptedSshPw,
+            decryptedSshPassphrase,
+            CliTools.SshPath,
+            [.. ConnectionGroups.Select(g => g.Group)])
+        {
+            CreateGroupAsync = NewConnectionGroupAsync
+        };
         var updated = await ShowConnectionDialogAsync(vm);
         if (updated is null)
             return;
@@ -1224,12 +1540,52 @@ public partial class MainWindowViewModel : ObservableObject
         else
             updated.EncryptedPassword = item.Profile.EncryptedPassword;
 
+        if (updated.SshTunnel is { } updatedSsh)
+        {
+            var prevSsh = item.Profile.SshTunnel;
+            if (updatedSsh.AuthMethod == SshAuthMethod.Password)
+            {
+                updatedSsh.EncryptedPassphrase = null;
+                if (updatedSsh.PromptForSecret)
+                    updatedSsh.EncryptedPassword = null;
+                else if (!string.IsNullOrEmpty(vm.GetPlainSshPasswordOrNull()))
+                    _storage.SetEncryptedSshSecrets(updated, vm.GetPlainSshPasswordOrNull(), null);
+                else
+                    updatedSsh.EncryptedPassword = prevSsh?.EncryptedPassword;
+            }
+            else if (updatedSsh.AuthMethod == SshAuthMethod.PrivateKey)
+            {
+                updatedSsh.EncryptedPassword = null;
+                if (updatedSsh.PromptForSecret)
+                    updatedSsh.EncryptedPassphrase = null;
+                else if (!string.IsNullOrEmpty(vm.GetPlainSshPassphraseOrNull()))
+                    _storage.SetEncryptedSshSecrets(updated, null, vm.GetPlainSshPassphraseOrNull());
+                else
+                    updatedSsh.EncryptedPassphrase = prevSsh?.EncryptedPassphrase;
+            }
+            else
+            {
+                updatedSsh.EncryptedPassword = null;
+                updatedSsh.EncryptedPassphrase = null;
+            }
+        }
+
         int idx = Connections.IndexOf(item);
-        var newItem = new ConnectionItemViewModel(updated);
+        var newItem = new ConnectionItemViewModel(updated)
+        {
+            IsConnected = item.IsConnected
+        };
         if (idx >= 0)
             Connections[idx] = newItem;
 
+        if (!string.IsNullOrWhiteSpace(updated.GroupId)
+            && ConnectionGroups.FirstOrDefault(g => string.Equals(g.Id, updated.GroupId, StringComparison.OrdinalIgnoreCase)) is { IsExpanded: false } destGroup)
+        {
+            SetConnectionGroupExpanded(destGroup, true);
+        }
+
         PersistConnections();
+        RefreshConnectionGroupsAndTree();
 
         FlushDirtyTabs();
         if (_scriptStore.TryRenameConnectionFolder(EffectiveScriptsDirectory, _workspaceSession, updated))
@@ -1355,34 +1711,31 @@ public partial class MainWindowViewModel : ObservableObject
         return MoveConnection(sourceIdx, destIdx);
     }
 
+    private Task<ConnectionSecrets?> ResolveConnectionSecretsAsync(ConnectionItemViewModel item) =>
+        ConnectionSecretsResolver.ResolveAsync(
+            _storage,
+            item.Profile,
+            item.Name,
+            CliTools.SshPath,
+            PromptCredentialsAsync);
+
     public async Task<(bool Success, string Message)> TestConnectionProfileAsync(ConnectionItemViewModel? item)
     {
         if (item is null)
             return (false, "No connection selected.");
 
-        string? password = null;
-        if (item.Profile.Engine != DatabaseEngine.Sqlite)
-        {
-            if (item.Profile.PromptForPassword)
-            {
-                if (PromptPasswordAsync is null)
-                    return (false, "Password prompt is unavailable.");
+        if (item.Profile.RequiresPasswordPromptOnConnect && PromptCredentialsAsync is null)
+            return (false, "Credentials prompt is unavailable.");
 
-                password = await PromptPasswordAsync(item.Name);
-                if (password is null)
-                    return (false, "Connection test cancelled.");
-            }
-            else
-            {
-                password = _storage.DecryptPassword(item.Profile);
-            }
-        }
+        var secrets = await ResolveConnectionSecretsAsync(item);
+        if (secrets is null)
+            return (false, "Connection test cancelled.");
 
         try
         {
             var provider = DatabaseProviderFactory.Create(item.Profile.Engine);
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await provider.TestConnectionAsync(item.Profile, password, cts.Token);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            await provider.TestConnectionAsync(item.Profile, secrets, cts.Token);
             return (true, $"Connection to '{item.Name}' succeeded.");
         }
         catch (Exception ex)
@@ -1397,31 +1750,20 @@ public partial class MainWindowViewModel : ObservableObject
         if (item is null)
             return;
 
-        string? password = null;
-        if (item.Profile.Engine != DatabaseEngine.Sqlite)
-        {
-            if (item.Profile.PromptForPassword)
-            {
-                if (PromptPasswordAsync is null)
-                    return;
-                password = await PromptPasswordAsync(item.Name);
-                if (password is null)
-                    return;
-            }
-            else
-            {
-                password = _storage.DecryptPassword(item.Profile);
-            }
-        }
+        var secrets = await ResolveConnectionSecretsAsync(item);
+        if (secrets is null)
+            return;
 
         IsConnecting = true;
-        GlobalStatus = $"Connecting to {item.Name}...";
+        GlobalStatus = item.Profile.UsesSshTunnel
+            ? $"Connecting to {item.Name} via SSH..."
+            : $"Connecting to {item.Name}...";
 
         try
         {
             await DisconnectCoreAsync(switchToDisconnectedWorkspace: false);
             var provider = DatabaseProviderFactory.Create(item.Profile.Engine);
-            ActiveSession = await provider.OpenSessionAsync(item.Profile, password);
+            ActiveSession = await provider.OpenSessionAsync(item.Profile, secrets);
 
             item.Profile.LastConnectedAtUtc = DateTimeOffset.UtcNow;
             PersistConnections();
@@ -1429,6 +1771,7 @@ public partial class MainWindowViewModel : ObservableObject
             foreach (var c in Connections)
                 c.IsConnected = c.Id == item.Id;
             SelectedConnection = item;
+            RefreshConnectionGroupsAndTree();
 
             await LoadAvailableDatabasesAsync();
 
@@ -1622,6 +1965,7 @@ public partial class MainWindowViewModel : ObservableObject
         SchemaTree.Clear();
         foreach (var c in Connections)
             c.IsConnected = false;
+        RefreshConnectionGroupsAndTree();
 
         if (switchToDisconnectedWorkspace)
             SwitchWorkspaceScope(DatabaseScopeKey.Disconnected, profile: null);
@@ -2374,18 +2718,152 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    private void RefreshConnectionGroupsAndTree()
+    {
+        var groupNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < ConnectionGroups.Count; i++)
+        {
+            var groupVm = ConnectionGroups[i];
+            groupNames[groupVm.Id] = groupVm.Name;
+            var (connected, total) = ConnectionGrouping.CountGroupConnections(
+                groupVm.Id,
+                Connections.Select(c => c.Profile),
+                ActiveProfile?.Id);
+            // Also reflect live IsConnected flags when ActiveProfile hasn't been swapped yet
+            if (ActiveProfile is null)
+            {
+                connected = Connections.Count(c =>
+                    c.IsConnected && string.Equals(c.Profile.GroupId, groupVm.Id, StringComparison.OrdinalIgnoreCase));
+            }
+            groupVm.ConnectedCount = connected;
+            groupVm.TotalCount = total;
+            groupVm.CanMoveUp = i > 0;
+            groupVm.CanMoveDown = i < ConnectionGroups.Count - 1;
+        }
+
+        foreach (var conn in Connections)
+        {
+            conn.GroupName = !string.IsNullOrWhiteSpace(conn.Profile.GroupId)
+                && groupNames.TryGetValue(conn.Profile.GroupId, out var gName)
+                ? gName
+                : null;
+        }
+
+        RebuildConnectionTree();
+        RebuildFilteredQuickConnections();
+    }
+
+    private void RebuildConnectionTree()
+    {
+        var prevSelectedConn = SelectedConnection;
+        var prevSelectedGroup = SelectedConnectionTreeRow?.Group;
+
+        var rows = new List<ConnectionTreeRowViewModel>(ConnectionGroups.Count + Connections.Count);
+
+        for (int i = 0; i < ConnectionGroups.Count; i++)
+        {
+            var groupVm = ConnectionGroups[i];
+            rows.Add(ConnectionTreeRowViewModel.FromGroup(groupVm));
+
+            if (!groupVm.IsExpanded)
+                continue;
+
+            for (int j = 0; j < Connections.Count; j++)
+            {
+                var conn = Connections[j];
+                if (string.Equals(conn.Profile.GroupId, groupVm.Id, StringComparison.OrdinalIgnoreCase))
+                    rows.Add(ConnectionTreeRowViewModel.FromConnection(conn));
+            }
+        }
+
+        for (int j = 0; j < Connections.Count; j++)
+        {
+            var conn = Connections[j];
+            if (string.IsNullOrWhiteSpace(conn.Profile.GroupId))
+                rows.Add(ConnectionTreeRowViewModel.FromConnection(conn));
+        }
+
+        _isSyncingConnectionSelection = true;
+        try
+        {
+            ConnectionTree.ReplaceAll(rows);
+            if (prevSelectedConn is not null)
+            {
+                SelectedConnectionTreeRow = rows.FirstOrDefault(
+                    r => r.Connection is not null && ReferenceEquals(r.Connection, prevSelectedConn));
+            }
+            else if (prevSelectedGroup is not null)
+            {
+                SelectedConnectionTreeRow = rows.FirstOrDefault(
+                    r => r.Group is not null && ReferenceEquals(r.Group, prevSelectedGroup));
+            }
+            else
+            {
+                SelectedConnectionTreeRow = null;
+            }
+        }
+        finally
+        {
+            _isSyncingConnectionSelection = false;
+        }
+    }
+
     private void RebuildFilteredQuickConnections()
     {
-        FilteredQuickConnections.Clear();
+        FilteredQuickConnectionRows.Clear();
         var filter = (ConnectionQuickFilter ?? string.Empty).Trim();
-        foreach (var item in Connections)
+
+        bool Matches(ConnectionItemViewModel item) =>
+            string.IsNullOrEmpty(filter)
+            || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || item.Endpoint.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || item.EngineBadge.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(item.GroupName)
+                && item.GroupName.Contains(filter, StringComparison.OrdinalIgnoreCase));
+
+        if (ConnectionGroups.Count == 0)
         {
-            if (string.IsNullOrEmpty(filter)
-                || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || item.Endpoint.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || item.EngineBadge.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            foreach (var item in Connections)
             {
-                FilteredQuickConnections.Add(item);
+                if (Matches(item))
+                    FilteredQuickConnectionRows.Add(new QuickConnectionRowViewModel { Connection = item });
+            }
+        }
+        else
+        {
+            bool hasGroupSection = false;
+            foreach (var group in ConnectionGroups)
+            {
+                var matchingInGroup = Connections
+                    .Where(c => string.Equals(c.Profile.GroupId, group.Id, StringComparison.OrdinalIgnoreCase) && Matches(c))
+                    .ToList();
+
+                if (matchingInGroup.Count == 0)
+                    continue;
+
+                hasGroupSection = true;
+                FilteredQuickConnectionRows.Add(new QuickConnectionRowViewModel { Group = group });
+                foreach (var item in matchingInGroup)
+                {
+                    FilteredQuickConnectionRows.Add(new QuickConnectionRowViewModel
+                    {
+                        Connection = item,
+                        IsIndented = true
+                    });
+                }
+            }
+
+            var matchingUngrouped = Connections
+                .Where(c => string.IsNullOrWhiteSpace(c.Profile.GroupId) && Matches(c))
+                .ToList();
+
+            if (matchingUngrouped.Count > 0)
+            {
+                if (hasGroupSection)
+                    FilteredQuickConnectionRows.Add(new QuickConnectionRowViewModel { SectionLabel = "UNGROUPED" });
+
+                foreach (var item in matchingUngrouped)
+                    FilteredQuickConnectionRows.Add(new QuickConnectionRowViewModel { Connection = item });
             }
         }
 
@@ -2421,6 +2899,19 @@ public partial class MainWindowViewModel : ObservableObject
     private void PersistConnections()
     {
         _storage.SaveConnections([.. Connections.Select(c => c.Profile)]);
+    }
+
+    private void PersistConnectionGroups()
+    {
+        _storage.SaveConnectionGroups([.. ConnectionGroups.Select(g => g.Group)]);
+    }
+
+    private void SyncCollapsedGroupIdsIntoSession()
+    {
+        _workspaceSession.CollapsedConnectionGroupIds = ConnectionGroups
+            .Where(g => !g.IsExpanded)
+            .Select(g => g.Id)
+            .ToList();
     }
 
     public string? ResolveScriptFullPath(string? relativePath)
@@ -2731,6 +3222,7 @@ public partial class MainWindowViewModel : ObservableObject
     {
         _workspaceSession.ActiveConnectionId = ActiveProfile?.Id;
         _workspaceSession.LastDatabasesByConnection = new Dictionary<string, string>(_lastDatabasesByConnection, StringComparer.OrdinalIgnoreCase);
+        SyncCollapsedGroupIdsIntoSession();
         _workspaceSession.Tabs.Clear();
 
         var scopeKey = _activeWorkspaceScope.ToStorageKey();

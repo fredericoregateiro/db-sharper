@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using DbSharper.Core.Models;
 using DbSharper.Core.Providers;
+using DbSharper.Core.Ssh;
 
 namespace DbSharper.Core.Transfer;
 
@@ -314,7 +316,15 @@ public sealed class DatabaseTransferService
         bool samePort = EffectivePort(source) == EffectivePort(target);
         bool sameDb = string.Equals(sourceDatabase.Trim(), targetDatabase.Trim(), StringComparison.OrdinalIgnoreCase);
 
-        if (sameHost && samePort && sameDb)
+        bool sameTunnel = source.UsesSshTunnel == target.UsesSshTunnel
+            && (!source.UsesSshTunnel
+                || (string.Equals(
+                        NormalizeHost(source.SshTunnel!.Host),
+                        NormalizeHost(target.SshTunnel!.Host),
+                        StringComparison.OrdinalIgnoreCase)
+                    && source.SshTunnel.EffectivePort == target.SshTunnel.EffectivePort));
+
+        if (sameTunnel && sameHost && samePort && sameDb)
         {
             return new CopyCompatibilityResult(
                 false,
@@ -324,24 +334,39 @@ public sealed class DatabaseTransferService
         return new CopyCompatibilityResult(true, WarningMessage: warning);
     }
 
-    public async Task<IReadOnlyList<string>> ListDatabasesAsync(
+    [OverloadResolutionPriority(1)]
+    public Task<IReadOnlyList<string>> ListDatabasesAsync(
         ConnectionProfile profile,
         string? password,
+        CancellationToken ct = default) =>
+        ListDatabasesAsync(profile, new ConnectionSecrets(DatabasePassword: password), ct);
+
+    public async Task<IReadOnlyList<string>> ListDatabasesAsync(
+        ConnectionProfile profile,
+        ConnectionSecrets? secrets,
         CancellationToken ct = default)
     {
         var provider = DatabaseProviderFactory.Create(profile.Engine);
-        await using var session = await provider.OpenSessionAsync(profile, password, ct).ConfigureAwait(false);
+        await using var session = await provider.OpenSessionAsync(profile, secrets, ct).ConfigureAwait(false);
         return await session.ListDatabasesAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<TableInfo>> ListTablesAsync(
+    [OverloadResolutionPriority(1)]
+    public Task<IReadOnlyList<TableInfo>> ListTablesAsync(
         ConnectionProfile profile,
         string? password,
+        string databaseName,
+        CancellationToken ct = default) =>
+        ListTablesAsync(profile, new ConnectionSecrets(DatabasePassword: password), databaseName, ct);
+
+    public async Task<IReadOnlyList<TableInfo>> ListTablesAsync(
+        ConnectionProfile profile,
+        ConnectionSecrets? secrets,
         string databaseName,
         CancellationToken ct = default)
     {
         var provider = DatabaseProviderFactory.Create(profile.Engine);
-        await using var session = await provider.OpenSessionAsync(profile, password, ct).ConfigureAwait(false);
+        await using var session = await provider.OpenSessionAsync(profile, secrets, ct).ConfigureAwait(false);
         if (session.SupportsDatabaseSwitching
             && !string.IsNullOrWhiteSpace(databaseName)
             && !string.Equals(session.CurrentDatabase, databaseName.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -374,16 +399,40 @@ public sealed class DatabaseTransferService
             if (request.SourceProfile.Engine == DatabaseEngine.Sqlite)
                 return await SqliteBackupEngine.BackupAsync(request, progress, ct).ConfigureAwait(false);
 
+            var sourceSecrets = request.ResolveSourceSecrets();
+            if (request.SourceProfile.UsesSshTunnel)
+                progress?.Report(new TransferProgress("Opening SSH tunnel", $"Opening SSH tunnel to {request.SourceProfile.SshTunnel!.Host}...", 0, LogLine: $"Opening SSH tunnel to {request.SourceProfile.SshTunnel.Host}:{request.SourceProfile.SshTunnel.EffectivePort}..."));
+
+            await using var sourceTunnel = await SshTunnelManager.OpenIfEnabledAsync(request.SourceProfile, sourceSecrets, ct).ConfigureAwait(false);
+            var effectiveRequest = sourceTunnel is not null
+                ? new DatabaseBackupRequest
+                {
+                    SourceProfile = sourceTunnel.CreateTunneledProfile(request.SourceProfile),
+                    SourcePassword = sourceSecrets.DatabasePassword,
+                    DatabaseName = request.DatabaseName,
+                    OutputFilePath = request.OutputFilePath,
+                    Format = request.Format,
+                    Method = request.Method,
+                    Scope = request.Scope,
+                    SelectedTables = request.SelectedTables,
+                    IncludeDropStatements = request.IncludeDropStatements,
+                    IncludeCreateDatabase = request.IncludeCreateDatabase,
+                    WrapInTransaction = request.WrapInTransaction,
+                    InsertBatchSize = request.InsertBatchSize,
+                    CliTools = request.CliTools
+                }
+                : request;
+
             if (request.SourceProfile.Engine == DatabaseEngine.PostgreSql)
             {
                 return resolution.UseCli && resolution.PrimaryToolPath is not null
-                    ? await CliBackupEngine.BackupPostgresAsync(request, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
-                    : await PostgresBackupEngine.BackupSqlAsync(request, progress, ct).ConfigureAwait(false);
+                    ? await CliBackupEngine.BackupPostgresAsync(effectiveRequest, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
+                    : await PostgresBackupEngine.BackupSqlAsync(effectiveRequest, progress, ct).ConfigureAwait(false);
             }
 
             return resolution.UseCli && resolution.PrimaryToolPath is not null
-                ? await CliBackupEngine.BackupMySqlAsync(request, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
-                : await MySqlBackupEngine.BackupSqlAsync(request, progress, ct).ConfigureAwait(false);
+                ? await CliBackupEngine.BackupMySqlAsync(effectiveRequest, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
+                : await MySqlBackupEngine.BackupSqlAsync(effectiveRequest, progress, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -428,16 +477,36 @@ public sealed class DatabaseTransferService
             if (request.TargetProfile.Engine == DatabaseEngine.Sqlite)
                 return await SqliteBackupEngine.RestoreAsync(request, format, progress, ct).ConfigureAwait(false);
 
+            var targetSecrets = request.ResolveTargetSecrets();
+            if (request.TargetProfile.UsesSshTunnel)
+                progress?.Report(new TransferProgress("Opening SSH tunnel", $"Opening SSH tunnel to {request.TargetProfile.SshTunnel!.Host}...", 0, LogLine: $"Opening SSH tunnel to {request.TargetProfile.SshTunnel.Host}:{request.TargetProfile.SshTunnel.EffectivePort}..."));
+
+            await using var targetTunnel = await SshTunnelManager.OpenIfEnabledAsync(request.TargetProfile, targetSecrets, ct).ConfigureAwait(false);
+            var effectiveRequest = targetTunnel is not null
+                ? new DatabaseRestoreRequest
+                {
+                    TargetProfile = targetTunnel.CreateTunneledProfile(request.TargetProfile),
+                    TargetPassword = targetSecrets.DatabasePassword,
+                    TargetDatabaseName = request.TargetDatabaseName,
+                    InputFilePath = request.InputFilePath,
+                    FormatOverride = request.FormatOverride,
+                    Method = request.Method,
+                    TargetMode = request.TargetMode,
+                    StopOnError = request.StopOnError,
+                    CliTools = request.CliTools
+                }
+                : request;
+
             if (request.TargetProfile.Engine == DatabaseEngine.PostgreSql)
             {
                 return resolution.UseCli && resolution.PrimaryToolPath is not null
-                    ? await CliBackupEngine.RestorePostgresAsync(request, format, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
-                    : await PostgresBackupEngine.RestoreSqlAsync(request, format, progress, ct).ConfigureAwait(false);
+                    ? await CliBackupEngine.RestorePostgresAsync(effectiveRequest, format, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
+                    : await PostgresBackupEngine.RestoreSqlAsync(effectiveRequest, format, progress, ct).ConfigureAwait(false);
             }
 
             return resolution.UseCli && resolution.PrimaryToolPath is not null
-                ? await CliBackupEngine.RestoreMySqlAsync(request, format, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
-                : await MySqlBackupEngine.RestoreSqlAsync(request, format, progress, ct).ConfigureAwait(false);
+                ? await CliBackupEngine.RestoreMySqlAsync(effectiveRequest, format, resolution.PrimaryToolPath, progress, ct).ConfigureAwait(false)
+                : await MySqlBackupEngine.RestoreSqlAsync(effectiveRequest, format, progress, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -483,17 +552,59 @@ public sealed class DatabaseTransferService
             {
                 result = await SqliteBackupEngine.CopyAsync(request, progress, ct).ConfigureAwait(false);
             }
-            else if (request.SourceProfile.Engine == DatabaseEngine.PostgreSql)
-            {
-                result = resolution.UseCli && resolution.PrimaryToolPath is not null && resolution.SecondaryToolPath is not null
-                    ? await CliBackupEngine.CopyPostgresAsync(request, resolution.PrimaryToolPath, resolution.SecondaryToolPath, resolution.UseCustomPipe, progress, ct).ConfigureAwait(false)
-                    : await PostgresBackupEngine.CopyAsync(request, progress, ct).ConfigureAwait(false);
-            }
             else
             {
-                result = resolution.UseCli && resolution.PrimaryToolPath is not null && resolution.SecondaryToolPath is not null
-                    ? await CliBackupEngine.CopyMySqlAsync(request, resolution.PrimaryToolPath, resolution.SecondaryToolPath, progress, ct).ConfigureAwait(false)
-                    : await MySqlBackupEngine.CopyAsync(request, progress, ct).ConfigureAwait(false);
+                var sourceSecrets = request.SourceSecrets is not null
+                    ? (string.IsNullOrWhiteSpace(request.SourceSecrets.SshExecutablePath) && !string.IsNullOrWhiteSpace(request.CliTools?.SshPath)
+                        ? request.SourceSecrets with { SshExecutablePath = request.CliTools.SshPath }
+                        : request.SourceSecrets)
+                    : new ConnectionSecrets(DatabasePassword: request.SourcePassword, SshExecutablePath: request.CliTools?.SshPath);
+
+                var targetSecrets = request.TargetSecrets is not null
+                    ? (string.IsNullOrWhiteSpace(request.TargetSecrets.SshExecutablePath) && !string.IsNullOrWhiteSpace(request.CliTools?.SshPath)
+                        ? request.TargetSecrets with { SshExecutablePath = request.CliTools.SshPath }
+                        : request.TargetSecrets)
+                    : new ConnectionSecrets(DatabasePassword: request.TargetPassword, SshExecutablePath: request.CliTools?.SshPath);
+
+                if (request.SourceProfile.UsesSshTunnel)
+                    progress?.Report(new TransferProgress("Opening SSH tunnel", $"Opening source SSH tunnel to {request.SourceProfile.SshTunnel!.Host}...", 0, LogLine: $"Opening source SSH tunnel to {request.SourceProfile.SshTunnel.Host}:{request.SourceProfile.SshTunnel.EffectivePort}..."));
+                await using var sourceTunnel = await SshTunnelManager.OpenIfEnabledAsync(request.SourceProfile, sourceSecrets, ct).ConfigureAwait(false);
+
+                if (request.TargetProfile.UsesSshTunnel)
+                    progress?.Report(new TransferProgress("Opening SSH tunnel", $"Opening target SSH tunnel to {request.TargetProfile.SshTunnel!.Host}...", 0, LogLine: $"Opening target SSH tunnel to {request.TargetProfile.SshTunnel.Host}:{request.TargetProfile.SshTunnel.EffectivePort}..."));
+                await using var targetTunnel = await SshTunnelManager.OpenIfEnabledAsync(request.TargetProfile, targetSecrets, ct).ConfigureAwait(false);
+
+                var effectiveRequest = sourceTunnel is not null || targetTunnel is not null
+                    ? new DatabaseCopyRequest
+                    {
+                        SourceProfile = sourceTunnel?.CreateTunneledProfile(request.SourceProfile) ?? request.SourceProfile,
+                        SourcePassword = sourceSecrets.DatabasePassword,
+                        SourceDatabaseName = request.SourceDatabaseName,
+                        TargetProfile = targetTunnel?.CreateTunneledProfile(request.TargetProfile) ?? request.TargetProfile,
+                        TargetPassword = targetSecrets.DatabasePassword,
+                        TargetDatabaseName = request.TargetDatabaseName,
+                        Method = request.Method,
+                        Scope = request.Scope,
+                        TargetMode = request.TargetMode,
+                        SelectedTables = request.SelectedTables,
+                        IncludeDropTableStatements = request.IncludeDropTableStatements,
+                        BatchSize = request.BatchSize,
+                        CliTools = request.CliTools
+                    }
+                    : request;
+
+                if (request.SourceProfile.Engine == DatabaseEngine.PostgreSql)
+                {
+                    result = resolution.UseCli && resolution.PrimaryToolPath is not null && resolution.SecondaryToolPath is not null
+                        ? await CliBackupEngine.CopyPostgresAsync(effectiveRequest, resolution.PrimaryToolPath, resolution.SecondaryToolPath, resolution.UseCustomPipe, progress, ct).ConfigureAwait(false)
+                        : await PostgresBackupEngine.CopyAsync(effectiveRequest, progress, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    result = resolution.UseCli && resolution.PrimaryToolPath is not null && resolution.SecondaryToolPath is not null
+                        ? await CliBackupEngine.CopyMySqlAsync(effectiveRequest, resolution.PrimaryToolPath, resolution.SecondaryToolPath, progress, ct).ConfigureAwait(false)
+                        : await MySqlBackupEngine.CopyAsync(effectiveRequest, progress, ct).ConfigureAwait(false);
+                }
             }
 
             if (compat.WarningMessage is not null && !result.Warnings.Contains(compat.WarningMessage))

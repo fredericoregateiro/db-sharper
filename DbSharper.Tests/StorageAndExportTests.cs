@@ -562,4 +562,51 @@ public sealed class StorageAndExportTests : IDisposable
         var reloaded = storage.LoadConnections();
         Assert.Equal(["PROD", "SQLITE DESKTOP", "MARIADB LOCAL"], reloaded.Select(p => p.Name));
     }
+
+    [Fact]
+    public void AppStorageService_RoundTripsConnectionGroupsProfileGroupIdAndCollapsedState_AndLoadsLegacy()
+    {
+        var storage = new AppStorageService(_tempDir);
+
+        var mobile = new ConnectionGroup { Id = "grp-mobile", Name = "MOBILE" };
+        var desktop = new ConnectionGroup { Id = "grp-desktop", Name = "DESKTOP" };
+        storage.SaveConnectionGroups([mobile, desktop]);
+
+        var loadedGroups = storage.LoadConnectionGroups();
+        Assert.Equal(2, loadedGroups.Count);
+        Assert.Equal(["MOBILE", "DESKTOP"], loadedGroups.Select(g => g.Name));
+        Assert.Equal(["grp-mobile", "grp-desktop"], loadedGroups.Select(g => g.Id));
+
+        var pos = new ConnectionProfile { Name = "POS", GroupId = mobile.Id };
+        var solria = new ConnectionProfile { Name = "SOLRIA", GroupId = desktop.Id };
+        var root = new ConnectionProfile { Name = "ROOT", GroupId = null };
+        storage.SaveConnections([pos, solria, root]);
+
+        var loadedConnections = storage.LoadConnections();
+        Assert.Equal(mobile.Id, loadedConnections[0].GroupId);
+        Assert.Equal(desktop.Id, loadedConnections[1].GroupId);
+        Assert.Null(loadedConnections[2].GroupId);
+
+        storage.SaveSession(new WorkspaceSession
+        {
+            CollapsedConnectionGroupIds = [mobile.Id]
+        });
+        var loadedSession = storage.LoadSession();
+        Assert.Equal([mobile.Id], loadedSession.CollapsedConnectionGroupIds);
+
+        // Legacy connections.json without groupId and session.json without collapsedConnectionGroupIds
+        File.WriteAllText(
+            Path.Combine(_tempDir, "connections.json"),
+            """[{"id":"legacy1","name":"Legacy DB","engine":"Sqlite","filePath":"a.db"}]""");
+        File.WriteAllText(
+            Path.Combine(_tempDir, "session.json"),
+            """{"activeTabIndex":0,"tabs":[]}""");
+
+        var legacyConn = Assert.Single(storage.LoadConnections());
+        Assert.Null(legacyConn.GroupId);
+
+        var legacySession = storage.LoadSession();
+        Assert.NotNull(legacySession.CollapsedConnectionGroupIds);
+        Assert.Empty(legacySession.CollapsedConnectionGroupIds);
+    }
 }

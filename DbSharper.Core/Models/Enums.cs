@@ -55,3 +55,17 @@ public enum CsvEncoding
     Windows1252,
     Utf16Le
 }
+
+public enum SshAuthMethod
+{
+    AgentOrConfig,
+    PrivateKey,
+    Password
+}
+
+public enum SshHostKeyPolicy
+{
+    AcceptNew,
+    Strict,
+    Disabled
+}

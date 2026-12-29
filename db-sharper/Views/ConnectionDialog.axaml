@@ -5,10 +5,12 @@
         x:DataType="vm:ConnectionDialogViewModel"
         Title="Database Connection"
         Icon="/Assets/app-icon.ico"
-        Width="520"
-        Height="560"
+        Width="540"
+        Height="640"
+        MinWidth="500"
+        MinHeight="520"
         WindowStartupLocation="CenterOwner"
-        CanResize="False"
+        CanResize="True"
         Background="{DynamicResource AppBgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
 
@@ -45,6 +47,24 @@
                                   HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </Grid>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Group" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <ComboBox Grid.Column="0"
+                                  ItemsSource="{Binding AvailableGroups}"
+                                  SelectedItem="{Binding SelectedGroup}"
+                                  HorizontalAlignment="Stretch" />
+                        <Button Grid.Column="1"
+                                Classes="toolbar-btn"
+                                Content="+"
+                                Width="30"
+                                Padding="0"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding CreateNewGroupCommand}"
+                                ToolTip.Tip="Create new group..." />
+                    </Grid>
+                </StackPanel>
 
                 <StackPanel IsVisible="{Binding IsCustomEnvironment}" Spacing="4">
                     <TextBlock Text="Custom Environment Color (Hex)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -101,6 +121,97 @@
                         <TextBlock Text="Additional Connection Parameters (optional)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                         <TextBox Classes="compact" Text="{Binding AdditionalParameters}" PlaceholderText="ApplicationName=db-sharper" />
                     </StackPanel>
+
+                    <!-- SSH Tunnel Section -->
+                    <Border Background="{DynamicResource SurfaceBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10">
+                        <StackPanel Spacing="10">
+                            <CheckBox Content="Connect through SSH tunnel"
+                                      FontWeight="SemiBold"
+                                      IsChecked="{Binding UseSshTunnel}" />
+
+                            <StackPanel IsVisible="{Binding UseSshTunnel}" Spacing="8">
+                                <Grid ColumnDefinitions="*,100" ColumnSpacing="10">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="SSH Host" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBox Classes="compact"
+                                                 Text="{Binding SshHost}"
+                                                 PlaceholderText="bastion.example.com or ~/.ssh/config alias" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="SSH Port" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBox Classes="compact" Text="{Binding SshPort}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="SSH Username" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBox Classes="compact"
+                                                 Text="{Binding SshUsername}"
+                                                 PlaceholderText="optional for ~/.ssh/config" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Text="Authentication" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <ComboBox ItemsSource="{Binding AvailableSshAuthMethods}"
+                                                  SelectedItem="{Binding SshAuthMethod}"
+                                                  HorizontalAlignment="Stretch" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock IsVisible="{Binding IsSshAgentOrConfigAuth}"
+                                           Text="Uses your local ssh-agent, default keys, and ~/.ssh/config (including ProxyJump)."
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                <StackPanel IsVisible="{Binding IsSshPasswordAuth}" Spacing="4">
+                                    <TextBlock Text="SSH Password" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBox Classes="compact"
+                                             PasswordChar="•"
+                                             Text="{Binding SshPassword}"
+                                             IsEnabled="{Binding !SshPromptForSecret}" />
+                                </StackPanel>
+
+                                <StackPanel IsVisible="{Binding IsSshPrivateKeyAuth}" Spacing="8">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="Private Key File" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBox Grid.Column="0"
+                                                     Classes="compact"
+                                                     Text="{Binding SshPrivateKeyPath}"
+                                                     PlaceholderText="~/.ssh/id_ed25519" />
+                                            <Button Grid.Column="1"
+                                                    Classes="toolbar-btn"
+                                                    Content="Browse..."
+                                                    Command="{Binding BrowseSshKeyCommand}" />
+                                        </Grid>
+                                    </StackPanel>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="Key Passphrase (optional)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBox Classes="compact"
+                                                 PasswordChar="•"
+                                                 Text="{Binding SshPassphrase}"
+                                                 IsEnabled="{Binding !SshPromptForSecret}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <CheckBox IsVisible="{Binding IsSshSecretAuth}"
+                                          Content="{Binding SshSecretPromptLabel}"
+                                          IsChecked="{Binding SshPromptForSecret}" />
+
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Host Key Verification" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <ComboBox ItemsSource="{Binding AvailableSshHostKeyPolicies}"
+                                              SelectedItem="{Binding SshHostKeyPolicy}"
+                                              HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- Test status -->

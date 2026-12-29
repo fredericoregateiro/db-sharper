@@ -15,11 +15,11 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
     private readonly DatabaseTransferService _transferService = new();
     private readonly CliToolsConfig _cliTools;
     private readonly List<ConnectionItemViewModel> _allConnections;
-    private readonly Dictionary<string, string?> _passwordCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ConnectionSecrets> _secretsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SelectableTableViewModel> _allSourceTables = [];
     private CancellationTokenSource? _runCts;
 
-    public Func<string, Task<string?>>? PromptPasswordAsync { get; set; }
+    public Func<string, bool, bool, string, Task<CredentialsPromptResult?>>? PromptCredentialsAsync { get; set; }
     public Func<string, string, string, Task<bool>>? ConfirmDestructiveSqlAsync { get; set; }
 
     public ObservableCollection<ConnectionItemViewModel> SourceConnections { get; } = [];
@@ -294,14 +294,14 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
                 return;
         }
 
-        var srcPassword = await ResolvePasswordAsync(SourceConnection);
-        if (SourceConnection.Profile.Engine != DatabaseEngine.Sqlite && SourceConnection.Profile.PromptForPassword && srcPassword is null)
+        var srcSecrets = await ResolveSecretsAsync(SourceConnection);
+        if (srcSecrets is null)
             return;
 
-        var dstPassword = SourceConnection.Id == TargetConnection.Id
-            ? srcPassword
-            : await ResolvePasswordAsync(TargetConnection);
-        if (TargetConnection.Profile.Engine != DatabaseEngine.Sqlite && TargetConnection.Profile.PromptForPassword && dstPassword is null)
+        var dstSecrets = SourceConnection.Id == TargetConnection.Id
+            ? srcSecrets
+            : await ResolveSecretsAsync(TargetConnection);
+        if (dstSecrets is null)
             return;
 
         IsRunning = true;
@@ -341,10 +341,12 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
         var request = new DatabaseCopyRequest
         {
             SourceProfile = SourceConnection.Profile,
-            SourcePassword = srcPassword,
+            SourcePassword = srcSecrets.DatabasePassword,
+            SourceSecrets = srcSecrets,
             SourceDatabaseName = SourceDatabase,
             TargetProfile = TargetConnection.Profile,
-            TargetPassword = dstPassword,
+            TargetPassword = dstSecrets.DatabasePassword,
+            TargetSecrets = dstSecrets,
             TargetDatabaseName = TargetDatabase,
             Method = SelectedMethodOption.Method,
             Scope = SelectedScopeOption.Scope,
@@ -473,8 +475,8 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
         IsLoadingSourceMetadata = true;
         try
         {
-            var password = await ResolvePasswordAsync(SourceConnection);
-            if (SourceConnection.Profile.PromptForPassword && password is null)
+            var secrets = await ResolveSecretsAsync(SourceConnection);
+            if (secrets is null)
                 return;
 
             var desired = !string.IsNullOrWhiteSpace(_pendingPreselectedSourceDb)
@@ -482,7 +484,7 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
                 : (!string.IsNullOrWhiteSpace(SourceDatabase) ? SourceDatabase : SourceConnection.Profile.Database);
             _pendingPreselectedSourceDb = null;
 
-            var dbs = await _transferService.ListDatabasesAsync(SourceConnection.Profile, password);
+            var dbs = await _transferService.ListDatabasesAsync(SourceConnection.Profile, secrets);
             SourceDatabases.Clear();
             foreach (var db in dbs)
                 SourceDatabases.Add(db);
@@ -510,11 +512,11 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
         IsLoadingTargetDatabases = true;
         try
         {
-            var password = await ResolvePasswordAsync(TargetConnection);
-            if (TargetConnection.Profile.PromptForPassword && password is null)
+            var secrets = await ResolveSecretsAsync(TargetConnection);
+            if (secrets is null)
                 return;
 
-            var dbs = await _transferService.ListDatabasesAsync(TargetConnection.Profile, password);
+            var dbs = await _transferService.ListDatabasesAsync(TargetConnection.Profile, secrets);
             TargetExistingDatabases.Clear();
             foreach (var db in dbs)
                 TargetExistingDatabases.Add(db);
@@ -537,11 +539,11 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
         IsLoadingSourceMetadata = true;
         try
         {
-            var password = await ResolvePasswordAsync(SourceConnection);
-            if (SourceConnection.Profile.Engine != DatabaseEngine.Sqlite && SourceConnection.Profile.PromptForPassword && password is null)
+            var secrets = await ResolveSecretsAsync(SourceConnection);
+            if (secrets is null)
                 return;
 
-            var tables = await _transferService.ListTablesAsync(SourceConnection.Profile, password, SourceDatabase);
+            var tables = await _transferService.ListTablesAsync(SourceConnection.Profile, secrets, SourceDatabase);
             _allSourceTables.Clear();
             foreach (var t in tables)
             {
@@ -579,23 +581,27 @@ public partial class CopyDatabaseDialogViewModel : ObservableObject
         }
     }
 
-    private async Task<string?> ResolvePasswordAsync(ConnectionItemViewModel conn)
+    private async Task<ConnectionSecrets?> ResolveSecretsAsync(ConnectionItemViewModel conn)
     {
         if (conn.Profile.Engine == DatabaseEngine.Sqlite)
-            return null;
+            return ConnectionSecrets.Empty;
 
-        if (!conn.Profile.PromptForPassword)
-            return _storage.DecryptPassword(conn.Profile);
+        if (!conn.Profile.RequiresPasswordPromptOnConnect)
+            return _storage.DecryptSecrets(conn.Profile, _cliTools.SshPath);
 
-        if (_passwordCache.TryGetValue(conn.Id, out var cached))
+        if (_secretsCache.TryGetValue(conn.Id, out var cached))
             return cached;
 
-        if (PromptPasswordAsync is null)
-            return null;
+        var resolved = await ConnectionSecretsResolver.ResolveAsync(
+            _storage,
+            conn.Profile,
+            conn.Name,
+            _cliTools.SshPath,
+            PromptCredentialsAsync);
 
-        var entered = await PromptPasswordAsync(conn.Name);
-        if (entered is not null)
-            _passwordCache[conn.Id] = entered;
-        return entered;
+        if (resolved is not null)
+            _secretsCache[conn.Id] = resolved;
+
+        return resolved;
     }
 }

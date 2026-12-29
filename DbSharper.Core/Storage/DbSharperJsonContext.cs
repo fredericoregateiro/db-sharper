@@ -9,6 +9,8 @@ namespace DbSharper.Core.Storage;
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(List<ConnectionProfile>))]
+[JsonSerializable(typeof(List<ConnectionGroup>))]
+[JsonSerializable(typeof(SshTunnelConfig))]
 [JsonSerializable(typeof(List<QueryHistoryEntry>))]
 [JsonSerializable(typeof(WorkspaceSession))]
 [JsonSerializable(typeof(DatabaseTabWorkspace))]

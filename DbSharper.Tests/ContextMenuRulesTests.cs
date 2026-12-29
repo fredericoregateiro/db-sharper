@@ -220,4 +220,37 @@ public sealed class ContextMenuRulesTests
         Assert.False(ContextMenuRules.IsOperationEnabled(vacuum, isReadOnly: true));
         Assert.True(ContextMenuRules.IsOperationEnabled(vacuum, isReadOnly: false));
     }
+
+    [Fact]
+    public void BuildConnectionGroupMenuState_BlocksDeleteWhenNonEmpty_AndSetsExpandAndReorderFlags()
+    {
+        var nonEmptyFirst = ContextMenuRules.BuildConnectionGroupMenuState(
+            groupName: "MOBILE",
+            connectionCount: 1,
+            isExpanded: true,
+            groupIndex: 0,
+            totalGroupCount: 2);
+
+        Assert.Equal(1, nonEmptyFirst.ConnectionCount);
+        Assert.Equal("Collapse", nonEmptyFirst.ToggleExpandLabel);
+        Assert.False(nonEmptyFirst.CanMoveUp);
+        Assert.True(nonEmptyFirst.CanMoveDown);
+        Assert.False(nonEmptyFirst.CanDelete);
+        Assert.False(string.IsNullOrWhiteSpace(nonEmptyFirst.DeleteDisabledTooltip));
+        Assert.Contains("MOBILE", nonEmptyFirst.DeleteDisabledTooltip);
+
+        var emptyLast = ContextMenuRules.BuildConnectionGroupMenuState(
+            groupName: "ARCHIVE",
+            connectionCount: 0,
+            isExpanded: false,
+            groupIndex: 1,
+            totalGroupCount: 2);
+
+        Assert.Equal(0, emptyLast.ConnectionCount);
+        Assert.Equal("Expand", emptyLast.ToggleExpandLabel);
+        Assert.True(emptyLast.CanMoveUp);
+        Assert.False(emptyLast.CanMoveDown);
+        Assert.True(emptyLast.CanDelete);
+        Assert.Null(emptyLast.DeleteDisabledTooltip);
+    }
 }

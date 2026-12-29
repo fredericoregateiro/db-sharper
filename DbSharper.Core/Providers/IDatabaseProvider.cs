@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DbSharper.Core.Models;
 
 namespace DbSharper.Core.Providers;
@@ -5,8 +6,18 @@ namespace DbSharper.Core.Providers;
 public interface IDatabaseProvider
 {
     DatabaseEngine Engine { get; }
+
+    [OverloadResolutionPriority(1)]
     Task TestConnectionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default);
+
+    [OverloadResolutionPriority(1)]
     Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default);
+
+    Task TestConnectionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default) =>
+        TestConnectionAsync(profile, secrets?.DatabasePassword, ct);
+
+    Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default) =>
+        OpenSessionAsync(profile, secrets?.DatabasePassword, ct);
 }
 
 public interface IDatabaseSession : IAsyncDisposable

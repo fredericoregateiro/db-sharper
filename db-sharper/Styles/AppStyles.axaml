@@ -300,6 +300,30 @@
     <Style Selector="ListBox.connections-list > ListBoxItem:pointerover Border.connection-item-row">
         <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
     </Style>
+    <Style Selector="Border.connection-group-row">
+        <Setter Property="Padding" Value="4,4" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.connections-list > ListBoxItem:selected Border.connection-group-row">
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    </Style>
+    <Style Selector="ListBox.connections-list > ListBoxItem:pointerover Border.connection-group-row">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+    </Style>
+    <Style Selector="Border.connection-group-row.drop-inside">
+        <Setter Property="Background" Value="{DynamicResource GridSelectedBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.connection-group-guide">
+        <Setter Property="Width" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
+        <Setter Property="Opacity" Value="0.55" />
+        <Setter Property="Margin" Value="8,2,0,2" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
 
     <!-- Integrated Title Bar Chrome Controls -->
     <Style Selector="Button.chrome-action-btn">

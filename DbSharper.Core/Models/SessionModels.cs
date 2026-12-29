@@ -11,6 +11,7 @@ public sealed class WorkspaceSession
     public Dictionary<string, string> LastDatabasesByConnection { get; set; } = [];
     public Dictionary<string, DatabaseTabWorkspace> Workspaces { get; set; } = [];
     public Dictionary<string, string> ConnectionFolderNames { get; set; } = [];
+    public List<string> CollapsedConnectionGroupIds { get; set; } = [];
 }
 
 public sealed class DatabaseTabWorkspace

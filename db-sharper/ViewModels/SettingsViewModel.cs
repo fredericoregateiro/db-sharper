@@ -155,7 +155,11 @@ public partial class ThemeOptionViewModel : ObservableObject
 
 public partial class SettingsViewModel : ObservableObject, IDisposable
 {
+    public const string AllGroupsFilterId = "__ALL__";
+    public const string UngroupedFilterId = "__UNGROUPED__";
+
     private readonly MainWindowViewModel _main;
+    private bool _isSyncingGroupOptions;
     private bool _isSyncingCsvOptions;
     private bool _fontsLoaded;
     private bool _cliToolsDetected;
@@ -185,6 +189,9 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial string ConnectionFilter { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial ConnectionGroupOption? SelectedGroupFilter { get; set; }
 
     [ObservableProperty]
     public partial string ConnectionStatusMessage { get; set; } = string.Empty;
@@ -298,6 +305,9 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     ];
 
     public ObservableCollection<ThemeOptionViewModel> Themes { get; } = [];
+    public ObservableCollection<ConnectionGroupItemViewModel> Groups => _main.ConnectionGroups;
+    public ObservableCollection<ConnectionGroupOption> GroupFilterOptions { get; } = [];
+    public ObservableCollection<ConnectionGroupOption> AssignableGroupOptions { get; } = [];
     public ObservableCollection<ConnectionItemViewModel> FilteredConnections { get; } = [];
 
     public IReadOnlyList<string> AvailableFontFamilies => _availableFontFamilies;
@@ -476,9 +486,12 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     public int TotalConnectionsCount => _main.Connections.Count;
     public string ConnectionsNavLabel => $"Connections ({TotalConnectionsCount})";
+    public bool HasAnyGroups => _main.ConnectionGroups.Count > 0;
+    public bool HasMultipleGroups => _main.ConnectionGroups.Count > 1;
     public bool HasAnyConnections => _main.Connections.Count > 0;
     public bool HasMultipleConnections => _main.Connections.Count > 1;
-    public bool IsConnectionFilterActive => !string.IsNullOrWhiteSpace(ConnectionFilter);
+    public bool IsGroupFilterActive => SelectedGroupFilter is not null && SelectedGroupFilter.Id != AllGroupsFilterId;
+    public bool IsConnectionFilterActive => !string.IsNullOrWhiteSpace(ConnectionFilter) || IsGroupFilterActive;
     public bool IsConnectionReorderEnabled => HasMultipleConnections && !IsConnectionFilterActive;
     public bool ShowReorderDisabledHint => HasMultipleConnections && IsConnectionFilterActive;
     public bool HasFilteredConnections => FilteredConnections.Count > 0;
@@ -530,8 +543,10 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
         _main.PropertyChanged += OnMainPropertyChanged;
         _main.Connections.CollectionChanged += OnMainConnectionsChanged;
+        _main.ConnectionGroups.CollectionChanged += OnMainConnectionGroupsChanged;
 
         SyncCsvControlsFromMain();
+        RebuildGroupOptions();
         RebuildFilteredConnections();
         InitializeCliTools();
         RefreshWindowsFileAssociationState();
@@ -541,6 +556,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     {
         _main.PropertyChanged -= OnMainPropertyChanged;
         _main.Connections.CollectionChanged -= OnMainConnectionsChanged;
+        _main.ConnectionGroups.CollectionChanged -= OnMainConnectionGroupsChanged;
     }
 
     partial void OnSelectedCategoryChanged(SettingsCategory value)
@@ -567,6 +583,18 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     partial void OnConnectionFilterChanged(string value)
     {
         RebuildFilteredConnections();
+        OnPropertyChanged(nameof(IsConnectionFilterActive));
+        OnPropertyChanged(nameof(IsConnectionReorderEnabled));
+        OnPropertyChanged(nameof(ShowReorderDisabledHint));
+    }
+
+    partial void OnSelectedGroupFilterChanged(ConnectionGroupOption? value)
+    {
+        if (_isSyncingGroupOptions)
+            return;
+
+        RebuildFilteredConnections();
+        OnPropertyChanged(nameof(IsGroupFilterActive));
         OnPropertyChanged(nameof(IsConnectionFilterActive));
         OnPropertyChanged(nameof(IsConnectionReorderEnabled));
         OnPropertyChanged(nameof(ShowReorderDisabledHint));
@@ -797,6 +825,93 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     private async Task NewConnectionAsync()
     {
         await _main.NewConnectionCommand.ExecuteAsync(null);
+    }
+
+    [RelayCommand]
+    private async Task NewGroupAsync()
+    {
+        var created = await _main.NewConnectionGroupAsync();
+        if (created is not null)
+        {
+            RebuildGroupOptions();
+            RebuildFilteredConnections();
+            IsConnectionStatusError = false;
+            ConnectionStatusMessage = $"Created group '{created.Name}'.";
+        }
+    }
+
+    [RelayCommand]
+    private async Task RenameGroupAsync(ConnectionGroupItemViewModel? group)
+    {
+        if (group is null)
+            return;
+
+        if (await _main.RenameConnectionGroupAsync(group))
+        {
+            RebuildGroupOptions();
+            RebuildFilteredConnections();
+            IsConnectionStatusError = false;
+            ConnectionStatusMessage = $"Renamed group to '{group.Name}'.";
+        }
+    }
+
+    [RelayCommand]
+    private void MoveGroupUp(ConnectionGroupItemViewModel? group) => _main.MoveConnectionGroupUp(group);
+
+    [RelayCommand]
+    private void MoveGroupDown(ConnectionGroupItemViewModel? group) => _main.MoveConnectionGroupDown(group);
+
+    [RelayCommand]
+    private void RequestDeleteGroup(ConnectionGroupItemViewModel? group)
+    {
+        if (group is null)
+            return;
+
+        if (!group.CanDelete)
+        {
+            IsConnectionStatusError = true;
+            ConnectionStatusMessage = group.DeleteTooltip;
+            return;
+        }
+
+        foreach (var g in _main.ConnectionGroups)
+            g.IsPendingDelete = ReferenceEquals(g, group);
+    }
+
+    [RelayCommand]
+    private void CancelDeleteGroup(ConnectionGroupItemViewModel? group)
+    {
+        if (group is not null)
+            group.IsPendingDelete = false;
+    }
+
+    [RelayCommand]
+    private void ConfirmDeleteGroup(ConnectionGroupItemViewModel? group)
+    {
+        if (group is null)
+            return;
+
+        group.IsPendingDelete = false;
+        var (success, message) = _main.TryDeleteConnectionGroup(group);
+        IsConnectionStatusError = !success;
+        ConnectionStatusMessage = message;
+        if (success)
+        {
+            RebuildGroupOptions();
+            RebuildFilteredConnections();
+        }
+    }
+
+    public void AssignConnectionToGroup(ConnectionItemViewModel? item, string? groupId)
+    {
+        if (item is null)
+            return;
+
+        _main.AssignConnectionToGroup(item, groupId);
+        SyncConnectionSelectedGroupOptions();
+        RebuildFilteredConnections();
+        IsConnectionStatusError = false;
+        ConnectionStatusMessage = _main.GlobalStatus;
     }
 
     [RelayCommand]
@@ -1084,6 +1199,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     private void OnMainConnectionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        SyncConnectionSelectedGroupOptions();
         RebuildFilteredConnections();
         OnPropertyChanged(nameof(TotalConnectionsCount));
         OnPropertyChanged(nameof(ConnectionsNavLabel));
@@ -1091,6 +1207,67 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasMultipleConnections));
         OnPropertyChanged(nameof(IsConnectionReorderEnabled));
         OnPropertyChanged(nameof(ShowReorderDisabledHint));
+    }
+
+    private void OnMainConnectionGroupsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RebuildGroupOptions();
+        RebuildFilteredConnections();
+        OnPropertyChanged(nameof(HasAnyGroups));
+        OnPropertyChanged(nameof(HasMultipleGroups));
+        OnPropertyChanged(nameof(IsGroupFilterActive));
+        OnPropertyChanged(nameof(IsConnectionFilterActive));
+        OnPropertyChanged(nameof(IsConnectionReorderEnabled));
+        OnPropertyChanged(nameof(ShowReorderDisabledHint));
+    }
+
+    private void RebuildGroupOptions()
+    {
+        _isSyncingGroupOptions = true;
+        try
+        {
+            var previousFilterId = SelectedGroupFilter?.Id ?? AllGroupsFilterId;
+
+            GroupFilterOptions.Clear();
+            GroupFilterOptions.Add(new ConnectionGroupOption(AllGroupsFilterId, "All Groups"));
+            GroupFilterOptions.Add(new ConnectionGroupOption(UngroupedFilterId, "Ungrouped"));
+
+            AssignableGroupOptions.Clear();
+            AssignableGroupOptions.Add(new ConnectionGroupOption(null, "(No Group)"));
+
+            foreach (var group in _main.ConnectionGroups)
+            {
+                var opt = new ConnectionGroupOption(group.Id, group.Name);
+                GroupFilterOptions.Add(opt);
+                AssignableGroupOptions.Add(opt);
+            }
+
+            SelectedGroupFilter = GroupFilterOptions.FirstOrDefault(o =>
+                    string.Equals(o.Id, previousFilterId, StringComparison.OrdinalIgnoreCase))
+                ?? GroupFilterOptions[0];
+
+            SyncConnectionSelectedGroupOptions();
+        }
+        finally
+        {
+            _isSyncingGroupOptions = false;
+        }
+    }
+
+    private void SyncConnectionSelectedGroupOptions()
+    {
+        if (AssignableGroupOptions.Count == 0)
+            return;
+
+        var noGroupOption = AssignableGroupOptions[0];
+        foreach (var item in _main.Connections)
+        {
+            item.SelectedGroupOption = string.IsNullOrWhiteSpace(item.GroupId)
+                ? noGroupOption
+                : AssignableGroupOptions.FirstOrDefault(o =>
+                    string.Equals(o.Id, item.GroupId, StringComparison.OrdinalIgnoreCase))
+                    ?? noGroupOption;
+        }
     }
 
     private void SyncSelectedTheme()
@@ -1105,11 +1282,24 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     {
         FilteredConnections.Clear();
         var filter = ConnectionFilter.Trim();
+        var groupFilterId = SelectedGroupFilter?.Id ?? AllGroupsFilterId;
 
         foreach (var item in _main.Connections)
         {
+            if (groupFilterId == UngroupedFilterId && !string.IsNullOrWhiteSpace(item.GroupId))
+                continue;
+
+            if (groupFilterId != AllGroupsFilterId
+                && groupFilterId != UngroupedFilterId
+                && !string.Equals(item.GroupId, groupFilterId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (string.IsNullOrEmpty(filter)
                 || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(item.GroupName)
+                    && item.GroupName.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 || item.EngineBadge.Contains(filter, StringComparison.OrdinalIgnoreCase)
                 || item.FullEndpointDetail.Contains(filter, StringComparison.OrdinalIgnoreCase)
                 || item.EnvironmentLabel.Contains(filter, StringComparison.OrdinalIgnoreCase))
@@ -1161,7 +1351,8 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
             CliToolLocator.PgRestoreKey,
             CliToolLocator.PsqlKey,
             CliToolLocator.MySqlDumpKey,
-            CliToolLocator.MySqlClientKey
+            CliToolLocator.MySqlClientKey,
+            CliToolLocator.SshKey
         ];
 
         var cfg = _main.CliTools;
@@ -1192,6 +1383,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         CliToolLocator.PsqlKey => cfg.PsqlPath,
         CliToolLocator.MySqlDumpKey => cfg.MySqlDumpPath,
         CliToolLocator.MySqlClientKey => cfg.MySqlClientPath,
+        CliToolLocator.SshKey => cfg.SshPath,
         _ => null
     };
 
@@ -1205,6 +1397,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
             case CliToolLocator.PsqlKey: updated.PsqlPath = customPath; break;
             case CliToolLocator.MySqlDumpKey: updated.MySqlDumpPath = customPath; break;
             case CliToolLocator.MySqlClientKey: updated.MySqlClientPath = customPath; break;
+            case CliToolLocator.SshKey: updated.SshPath = customPath; break;
         }
 
         _main.UpdateCliTools(updated);

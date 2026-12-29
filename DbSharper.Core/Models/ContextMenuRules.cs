@@ -33,6 +33,15 @@ public sealed record ConnectionContextMenuState(
     public bool ShowMaintenance => MaintenanceOperations.Count > 0;
 }
 
+public sealed record ConnectionGroupContextMenuState(
+    int ConnectionCount,
+    bool IsExpanded,
+    string ToggleExpandLabel,
+    bool CanMoveUp,
+    bool CanMoveDown,
+    bool CanDelete,
+    string? DeleteDisabledTooltip);
+
 public sealed record SchemaContextMenuState(
     bool CancelMenu,
     bool ShowConnectToDatabase,
@@ -314,6 +323,25 @@ public static class ContextMenuRules
             MaintenanceOperations: [],
             ViewSqlLabel: hasName ? $"View {typeLabel} SQL" : null,
             CopySqlLabel: hasName ? $"Copy {typeLabel} SQL" : null);
+    }
+
+    public static ConnectionGroupContextMenuState BuildConnectionGroupMenuState(
+        string groupName,
+        int connectionCount,
+        bool isExpanded,
+        int groupIndex,
+        int totalGroupCount)
+    {
+        return new ConnectionGroupContextMenuState(
+            ConnectionCount: connectionCount,
+            IsExpanded: isExpanded,
+            ToggleExpandLabel: isExpanded ? "Collapse" : "Expand",
+            CanMoveUp: groupIndex > 0,
+            CanMoveDown: groupIndex >= 0 && groupIndex < totalGroupCount - 1,
+            CanDelete: connectionCount == 0,
+            DeleteDisabledTooltip: connectionCount > 0
+                ? ConnectionGrouping.GetDeleteBlockedMessage(groupName, connectionCount)
+                : null);
     }
 
     public static bool IsOperationEnabled(MaintenanceOperationDescriptor op, bool isReadOnly) =>

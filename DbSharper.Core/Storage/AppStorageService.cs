@@ -33,6 +33,12 @@ public sealed class AppStorageService
     public void SaveConnections(List<ConnectionProfile> connections) =>
         Save("connections.json", connections, DbSharperJsonContext.Default.ListConnectionProfile);
 
+    public List<ConnectionGroup> LoadConnectionGroups() =>
+        LoadOrDefault("connection-groups.json", DbSharperJsonContext.Default.ListConnectionGroup) ?? [];
+
+    public void SaveConnectionGroups(List<ConnectionGroup> groups) =>
+        Save("connection-groups.json", groups, DbSharperJsonContext.Default.ListConnectionGroup);
+
     public List<QueryHistoryEntry> LoadHistory() =>
         LoadOrDefault("history.json", DbSharperJsonContext.Default.ListQueryHistoryEntry) ?? [];
 
@@ -56,26 +62,56 @@ public sealed class AppStorageService
     public void SaveSettings(AppSettings settings) =>
         Save("settings.json", settings, DbSharperJsonContext.Default.AppSettings);
 
-    public string? DecryptPassword(ConnectionProfile profile)
-    {
-        if (string.IsNullOrEmpty(profile.EncryptedPassword))
-            return null;
+    public string? DecryptPassword(ConnectionProfile profile) =>
+        TryUnprotect(profile.EncryptedPassword);
 
-        try
-        {
-            return SecretProtector.Unprotect(profile.EncryptedPassword);
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    public string? DecryptSshPassword(ConnectionProfile profile) =>
+        TryUnprotect(profile.SshTunnel?.EncryptedPassword);
+
+    public string? DecryptSshPassphrase(ConnectionProfile profile) =>
+        TryUnprotect(profile.SshTunnel?.EncryptedPassphrase);
+
+    public ConnectionSecrets DecryptSecrets(ConnectionProfile profile, string? sshExecutablePath = null) =>
+        new(
+            DatabasePassword: DecryptPassword(profile),
+            SshPassword: DecryptSshPassword(profile),
+            SshPassphrase: DecryptSshPassphrase(profile),
+            SshExecutablePath: sshExecutablePath);
 
     public void SetEncryptedPassword(ConnectionProfile profile, string? plainPassword)
     {
         profile.EncryptedPassword = string.IsNullOrEmpty(plainPassword)
             ? null
             : SecretProtector.Protect(plainPassword);
+    }
+
+    public void SetEncryptedSshSecrets(ConnectionProfile profile, string? plainPassword, string? plainPassphrase)
+    {
+        if (profile.SshTunnel is null)
+            return;
+
+        profile.SshTunnel.EncryptedPassword = string.IsNullOrEmpty(plainPassword)
+            ? null
+            : SecretProtector.Protect(plainPassword);
+
+        profile.SshTunnel.EncryptedPassphrase = string.IsNullOrEmpty(plainPassphrase)
+            ? null
+            : SecretProtector.Protect(plainPassphrase);
+    }
+
+    private string? TryUnprotect(string? protectedValue)
+    {
+        if (string.IsNullOrEmpty(protectedValue))
+            return null;
+
+        try
+        {
+            return SecretProtector.Unprotect(protectedValue);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private T? LoadOrDefault<T>(string fileName, JsonTypeInfo<T> typeInfo)

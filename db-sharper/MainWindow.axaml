@@ -43,15 +43,28 @@
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <Border Grid.Column="2"
-                        Background="{DynamicResource PanelHeaderBgBrush}"
-                        CornerRadius="3"
-                        Padding="5,1"
-                        VerticalAlignment="Center">
-                    <TextBlock Text="{Binding EngineBadge}"
-                               FontSize="10"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                </Border>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Border IsVisible="{Binding UsesSshTunnel}"
+                            Background="{DynamicResource PanelHeaderBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="3"
+                            Padding="4,1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="SSH"
+                                   FontSize="9.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Border>
+                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                            CornerRadius="3"
+                            Padding="5,1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding EngineBadge}"
+                                   FontSize="10"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Border>
+                </StackPanel>
             </Grid>
         </DataTemplate>
     </Window.Resources>
@@ -124,14 +137,56 @@
 
                                         <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
                                             <StackPanel Spacing="2">
-                                                <ItemsControl ItemsSource="{Binding FilteredQuickConnections}">
+                                                <ItemsControl ItemsSource="{Binding FilteredQuickConnectionRows}">
                                                     <ItemsControl.ItemTemplate>
-                                                        <DataTemplate x:DataType="vm:ConnectionItemViewModel">
-                                                            <Button Classes="flyout-item-btn connection-item-btn"
-                                                                    Classes.connected="{Binding IsConnected}"
-                                                                    Click="OnQuickConnectionItemClick"
-                                                                    Content="{Binding}"
-                                                                    ContentTemplate="{StaticResource ConnectionRowContentTemplate}" />
+                                                        <DataTemplate x:DataType="vm:QuickConnectionRowViewModel">
+                                                            <Panel>
+                                                                <!-- Group Header -->
+                                                                <StackPanel IsVisible="{Binding IsGroupHeader}"
+                                                                            Orientation="Horizontal"
+                                                                            Spacing="6"
+                                                                            Margin="6,6,6,2">
+                                                                    <Path Width="13"
+                                                                          Height="11"
+                                                                          Stretch="Uniform"
+                                                                          Stroke="#F59E0B"
+                                                                          StrokeThickness="1.5"
+                                                                          StrokeLineCap="Round"
+                                                                          StrokeJoin="Round"
+                                                                          VerticalAlignment="Center"
+                                                                          Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z" />
+                                                                    <TextBlock Text="{Binding Group.Name}"
+                                                                               FontSize="11.5"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                    <Border Width="1"
+                                                                            Height="10"
+                                                                            Background="{DynamicResource BorderSubtleBrush}"
+                                                                            VerticalAlignment="Center" />
+                                                                    <TextBlock Text="{Binding Group.CountBadge}"
+                                                                               FontSize="11"
+                                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                </StackPanel>
+
+                                                                <!-- Ungrouped Section Divider Header -->
+                                                                <TextBlock IsVisible="{Binding IsSectionHeader}"
+                                                                           Text="{Binding SectionLabel}"
+                                                                           FontSize="10"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                           Margin="8,8,6,2" />
+
+                                                                <!-- Connection Item -->
+                                                                <Button IsVisible="{Binding IsConnection}"
+                                                                        Margin="{Binding ItemMargin}"
+                                                                        Classes="flyout-item-btn connection-item-btn"
+                                                                        Classes.connected="{Binding Connection.IsConnected}"
+                                                                        Click="OnQuickConnectionItemClick"
+                                                                        Content="{Binding Connection}"
+                                                                        ContentTemplate="{StaticResource ConnectionRowContentTemplate}" />
+                                                            </Panel>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -699,6 +754,19 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                 <Button Classes="toolbar-btn"
                                         Padding="5,2"
+                                        Command="{Binding NewConnectionGroupCommand}"
+                                        ToolTip.Tip="New Group...">
+                                    <Path Width="13"
+                                          Height="11"
+                                          Stretch="Uniform"
+                                          Stroke="#F59E0B"
+                                          StrokeThickness="1.5"
+                                          StrokeLineCap="Round"
+                                          StrokeJoin="Round"
+                                          Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z M8,6 V9.4 M6.3,7.7 H9.7" />
+                                </Button>
+                                <Button Classes="toolbar-btn"
+                                        Padding="5,2"
                                         Command="{Binding OpenSqliteFileDialogCommand}"
                                         ToolTip.Tip="Open SQLite File... (Ctrl+O)">
                                     <Path Width="13"
@@ -722,19 +790,89 @@
                         <ListBox Grid.Row="1"
                                  x:Name="ConnectionsList"
                                  Classes="connections-list"
-                                 ItemsSource="{Binding Connections}"
-                                 SelectedItem="{Binding SelectedConnection}"
+                                 ItemsSource="{Binding ConnectionTree}"
+                                 SelectedItem="{Binding SelectedConnectionTreeRow}"
+                                 DragDrop.AllowDrop="True"
+                                 KeyDown="OnConnectionsListKeyDown"
                                  DoubleTapped="OnConnectionDoubleTapped">
                             <ListBox.ContextMenu>
                                 <ContextMenu x:Name="ConnectionsContextMenu" Opening="OnConnectionsContextMenuOpening" />
                             </ListBox.ContextMenu>
                             <ListBox.ItemTemplate>
-                                <DataTemplate x:DataType="vm:ConnectionItemViewModel">
-                                    <Border Classes="connection-item-row"
-                                            Classes.connected="{Binding IsConnected}">
-                                        <ContentControl Content="{Binding}"
-                                                        ContentTemplate="{StaticResource ConnectionRowContentTemplate}" />
-                                    </Border>
+                                <DataTemplate x:DataType="vm:ConnectionTreeRowViewModel">
+                                    <Grid>
+                                        <!-- Group Folder Row -->
+                                        <Border IsVisible="{Binding IsGroup}"
+                                                Classes="connection-group-row"
+                                                Classes.drop-inside="{Binding IsDropTargetInside}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Button Classes="tree-chevron-btn"
+                                                        Focusable="False"
+                                                        Click="OnConnectionGroupChevronClick">
+                                                    <Path Classes="tree-chevron"
+                                                          Classes.expanded="{Binding Group.IsExpanded}"
+                                                          Width="8"
+                                                          Height="8"
+                                                          Stretch="Uniform"
+                                                          Stroke="{DynamicResource TextSecondaryBrush}"
+                                                          StrokeThickness="1.5"
+                                                          StrokeLineCap="Round"
+                                                          StrokeJoin="Round" />
+                                                </Button>
+                                                <Path Width="14"
+                                                      Height="12"
+                                                      Stretch="Uniform"
+                                                      Stroke="#F59E0B"
+                                                      StrokeThickness="1.5"
+                                                      StrokeLineCap="Round"
+                                                      StrokeJoin="Round"
+                                                      VerticalAlignment="Center"
+                                                      Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z" />
+                                                <TextBlock Text="{Binding Group.Name}"
+                                                           FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Border Width="1"
+                                                        Height="11"
+                                                        Background="{DynamicResource BorderSubtleBrush}"
+                                                        Margin="1,0"
+                                                        VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Group.CountBadge}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Connection Row -->
+                                        <Grid IsVisible="{Binding IsConnection}">
+                                            <Border Classes="connection-group-guide"
+                                                    IsVisible="{Binding IsGroupedConnection}" />
+                                            <Border Classes="connection-item-row"
+                                                    Classes.connected="{Binding Connection.IsConnected}"
+                                                    Margin="{Binding RowIndentMargin}">
+                                                <ContentControl Content="{Binding Connection}"
+                                                                ContentTemplate="{StaticResource ConnectionRowContentTemplate}" />
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Drop Position Indicators -->
+                                        <Border Height="2"
+                                                Margin="4,-1,4,0"
+                                                VerticalAlignment="Top"
+                                                CornerRadius="1"
+                                                Background="{DynamicResource AccentBrush}"
+                                                IsHitTestVisible="False"
+                                                IsVisible="{Binding IsDropTargetBefore}" />
+                                        <Border Height="2"
+                                                Margin="4,0,4,-1"
+                                                VerticalAlignment="Bottom"
+                                                CornerRadius="1"
+                                                Background="{DynamicResource AccentBrush}"
+                                                IsHitTestVisible="False"
+                                                IsVisible="{Binding IsDropTargetAfter}" />
+                                    </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>

@@ -24,11 +24,18 @@ namespace DbSharper;
 
 public partial class MainWindow : Window
 {
+    private const double ConnectionDragThresholdPixels = 5.0;
+    private static readonly DataFormat<ConnectionTreeRowViewModel> SidebarRowDragFormat =
+        DataFormat.CreateInProcessFormat<ConnectionTreeRowViewModel>("dbsharper-sidebar-connection-row");
     private static readonly IBrush InvalidDropBorderBrush = new SolidColorBrush(Color.Parse("#EF4444"));
     private double _savedSidebarWidth = 280;
     private QueryTabViewModel? _observedTab;
     private string? _cachedDragFilePath;
     private SqliteFileValidationResult? _cachedDragValidation;
+    private Point _connDragStartPoint;
+    private PointerPressedEventArgs? _connDragPressedArgs;
+    private ConnectionTreeRowViewModel? _connDragSourceRow;
+    private bool _isConnDragging;
 
     public MainWindow()
     {
@@ -65,6 +72,11 @@ public partial class MainWindow : Window
         };
 
         ConnectionsList.AddHandler(PointerPressedEvent, OnConnectionsListPointerPressed, RoutingStrategies.Tunnel);
+        ConnectionsList.AddHandler(PointerMovedEvent, OnConnectionsListPointerMoved, RoutingStrategies.Tunnel);
+        ConnectionsList.AddHandler(PointerReleasedEvent, OnConnectionsListPointerReleased, RoutingStrategies.Tunnel);
+        DragDrop.AddDragOverHandler(ConnectionsList, OnConnectionsListDragOver);
+        DragDrop.AddDragLeaveHandler(ConnectionsList, OnConnectionsListDragLeave);
+        DragDrop.AddDropHandler(ConnectionsList, OnConnectionsListDrop);
         SchemaTreeView.AddHandler(PointerPressedEvent, OnSchemaTreePointerPressed, RoutingStrategies.Tunnel);
 
         AddHandler(DragDrop.DragEnterEvent, OnWindowFileDragEnter, RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
@@ -128,10 +140,19 @@ public partial class MainWindow : Window
             return await dlg.ShowDialog<ConnectionProfile?>(this);
         };
 
-        vm.PromptPasswordAsync = async connName =>
+        vm.ShowGroupNameDialogAsync = async dialogVm =>
         {
-            var dlg = new PasswordPromptDialog { DataContext = new PasswordPromptDialogViewModel(connName) };
+            var dlg = new GroupNameDialog { DataContext = dialogVm };
             return await dlg.ShowDialog<string?>(this);
+        };
+
+        vm.PromptCredentialsAsync = async (connName, promptDb, promptSsh, sshLabel) =>
+        {
+            var dlg = new PasswordPromptDialog
+            {
+                DataContext = new PasswordPromptDialogViewModel(connName, promptDb, promptSsh, sshLabel)
+            };
+            return await dlg.ShowDialog<CredentialsPromptResult?>(this);
         };
 
         vm.ConfirmSqlPreviewAsync = async (summary, sql) =>
@@ -525,21 +546,327 @@ public partial class MainWindow : Window
 
     private void OnConnectionsListPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(ConnectionsList).Properties.IsRightButtonPressed)
+        var props = e.GetCurrentPoint(ConnectionsList).Properties;
+        var source = e.Source as Visual;
+        var container = source?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+
+        if (props.IsRightButtonPressed)
+        {
+            ConnectionsList.SelectedItem = container?.DataContext is ConnectionTreeRowViewModel row
+                ? row
+                : null;
+            return;
+        }
+
+        if (props.IsLeftButtonPressed
+            && source?.FindAncestorOfType<Button>(includeSelf: true) is null
+            && container?.DataContext is ConnectionTreeRowViewModel dragRow)
+        {
+            _connDragStartPoint = e.GetPosition(ConnectionsList);
+            _connDragPressedArgs = e;
+            _connDragSourceRow = dragRow;
+        }
+    }
+
+    private async void OnConnectionsListPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_isConnDragging || _connDragSourceRow is null || _connDragPressedArgs is null)
             return;
 
-        if (e.Source is Visual source)
+        if (!e.GetCurrentPoint(ConnectionsList).Properties.IsLeftButtonPressed)
         {
-            var container = source.FindAncestorOfType<ListBoxItem>(includeSelf: true);
-            if (container?.DataContext is ConnectionItemViewModel item)
-                ConnectionsList.SelectedItem = item;
+            ResetConnectionDragState();
+            return;
         }
+
+        var current = e.GetPosition(ConnectionsList);
+        var dx = current.X - _connDragStartPoint.X;
+        var dy = current.Y - _connDragStartPoint.Y;
+        if ((dx * dx) + (dy * dy) < ConnectionDragThresholdPixels * ConnectionDragThresholdPixels)
+            return;
+
+        _isConnDragging = true;
+        var sourceRow = _connDragSourceRow;
+        var pressedArgs = _connDragPressedArgs;
+
+        try
+        {
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.Create(SidebarRowDragFormat, sourceRow));
+            await DragDrop.DoDragDropAsync(pressedArgs, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            ClearConnectionTreeDropIndicators();
+            ResetConnectionDragState();
+        }
+    }
+
+    private void OnConnectionsListPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isConnDragging)
+            ResetConnectionDragState();
+    }
+
+    private void OnConnectionsListDragOver(object? sender, DragEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm
+            || e.DataTransfer.TryGetValue(SidebarRowDragFormat) is not { } sourceRow)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var targetContainer = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+        var targetRow = targetContainer?.DataContext as ConnectionTreeRowViewModel;
+
+        if (sourceRow.IsConnection && sourceRow.Connection is { } sourceConn)
+        {
+            if (targetRow is null)
+            {
+                ClearConnectionTreeDropIndicators();
+                e.DragEffects = !string.IsNullOrWhiteSpace(sourceConn.GroupId)
+                    ? DragDropEffects.Move
+                    : DragDropEffects.None;
+                return;
+            }
+
+            if (ReferenceEquals(sourceRow, targetRow))
+            {
+                ClearConnectionTreeDropIndicators();
+                e.DragEffects = DragDropEffects.None;
+                return;
+            }
+
+            if (targetRow.IsGroup && targetRow.Group is not null)
+            {
+                SetConnectionTreeDropIndicator(targetRow, before: false, after: false, inside: true);
+                e.DragEffects = DragDropEffects.Move;
+                return;
+            }
+
+            if (targetRow.IsConnection && targetRow.Connection is not null)
+            {
+                bool insertAfter = e.GetPosition(targetContainer!).Y >= targetContainer!.Bounds.Height / 2.0;
+                SetConnectionTreeDropIndicator(targetRow, before: !insertAfter, after: insertAfter, inside: false);
+                e.DragEffects = DragDropEffects.Move;
+                return;
+            }
+        }
+        else if (sourceRow.IsGroup && sourceRow.Group is not null
+            && targetRow is { IsGroup: true, Group: not null }
+            && !ReferenceEquals(sourceRow, targetRow))
+        {
+            bool insertAfter = e.GetPosition(targetContainer!).Y >= targetContainer!.Bounds.Height / 2.0;
+            SetConnectionTreeDropIndicator(targetRow, before: !insertAfter, after: insertAfter, inside: false);
+            e.DragEffects = DragDropEffects.Move;
+            return;
+        }
+
+        ClearConnectionTreeDropIndicators();
+        e.DragEffects = DragDropEffects.None;
+    }
+
+    private void OnConnectionsListDragLeave(object? sender, DragEventArgs e)
+    {
+        if (e.DataTransfer.TryGetValue(SidebarRowDragFormat) is not null)
+            ClearConnectionTreeDropIndicators();
+    }
+
+    private void OnConnectionsListDrop(object? sender, DragEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm
+            || e.DataTransfer.TryGetValue(SidebarRowDragFormat) is not { } sourceRow)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        try
+        {
+            var targetContainer = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+            var targetRow = targetContainer?.DataContext as ConnectionTreeRowViewModel;
+
+            if (sourceRow.IsConnection && sourceRow.Connection is { } sourceConn)
+            {
+                if (targetRow is null)
+                {
+                    if (!string.IsNullOrWhiteSpace(sourceConn.GroupId))
+                    {
+                        vm.AssignConnectionToGroup(sourceConn, null);
+                        e.DragEffects = DragDropEffects.Move;
+                    }
+                    else
+                    {
+                        e.DragEffects = DragDropEffects.None;
+                    }
+                    return;
+                }
+
+                if (ReferenceEquals(sourceRow, targetRow))
+                {
+                    e.DragEffects = DragDropEffects.None;
+                    return;
+                }
+
+                if (targetRow.IsGroup && targetRow.Group is { } targetGroup)
+                {
+                    vm.AssignConnectionToGroup(sourceConn, targetGroup.Id);
+                    e.DragEffects = DragDropEffects.Move;
+                    return;
+                }
+
+                if (targetRow.IsConnection && targetRow.Connection is { } targetConn)
+                {
+                    bool insertAfter = e.GetPosition(targetContainer!).Y >= targetContainer!.Bounds.Height / 2.0;
+                    vm.DropConnectionOnConnection(sourceConn, targetConn, insertAfter);
+                    e.DragEffects = DragDropEffects.Move;
+                    return;
+                }
+            }
+            else if (sourceRow.IsGroup && sourceRow.Group is { } sourceGroup
+                && targetRow is { IsGroup: true, Group: { } targetGroup }
+                && !ReferenceEquals(sourceRow, targetRow))
+            {
+                bool insertAfter = e.GetPosition(targetContainer!).Y >= targetContainer!.Bounds.Height / 2.0;
+                vm.MoveConnectionGroupTo(sourceGroup, targetGroup, insertAfter);
+                e.DragEffects = DragDropEffects.Move;
+                return;
+            }
+
+            e.DragEffects = DragDropEffects.None;
+        }
+        finally
+        {
+            ClearConnectionTreeDropIndicators();
+        }
+    }
+
+    private void SetConnectionTreeDropIndicator(
+        ConnectionTreeRowViewModel activeTarget,
+        bool before,
+        bool after,
+        bool inside)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        foreach (var row in vm.ConnectionTree)
+        {
+            if (ReferenceEquals(row, activeTarget))
+            {
+                row.IsDropTargetBefore = before;
+                row.IsDropTargetAfter = after;
+                row.IsDropTargetInside = inside;
+            }
+            else
+            {
+                row.IsDropTargetBefore = false;
+                row.IsDropTargetAfter = false;
+                row.IsDropTargetInside = false;
+            }
+        }
+    }
+
+    private void ClearConnectionTreeDropIndicators()
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        foreach (var row in vm.ConnectionTree)
+        {
+            row.IsDropTargetBefore = false;
+            row.IsDropTargetAfter = false;
+            row.IsDropTargetInside = false;
+        }
+    }
+
+    private void ResetConnectionDragState()
+    {
+        _connDragPressedArgs = null;
+        _connDragSourceRow = null;
+        _isConnDragging = false;
     }
 
     private void OnConnectionsContextMenuOpening(object? sender, CancelEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel vm
-            || ConnectionsList.SelectedItem is not ConnectionItemViewModel item)
+        if (DataContext is not MainWindowViewModel vm)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        ConnectionsContextMenu.Items.Clear();
+
+        if (ConnectionsList.SelectedItem is not ConnectionTreeRowViewModel selectedRow)
+        {
+            ConnectionsContextMenu.Items.Add(CreateMenuItem("New Connection...", async () => await vm.NewConnectionCommand.ExecuteAsync(null)));
+            ConnectionsContextMenu.Items.Add(CreateMenuItem("New Group...", async () => await vm.NewConnectionGroupAsync()));
+            return;
+        }
+
+        if (selectedRow.IsGroup && selectedRow.Group is { } groupVm)
+        {
+            int groupIdx = vm.ConnectionGroups.IndexOf(groupVm);
+            var groupState = ContextMenuRules.BuildConnectionGroupMenuState(
+                groupVm.Name,
+                groupVm.TotalCount,
+                groupVm.IsExpanded,
+                groupIdx,
+                vm.ConnectionGroups.Count);
+
+            ConnectionsContextMenu.Items.Add(CreateMenuItem(
+                "New Connection in Group...",
+                async () => await vm.NewConnectionInGroupAsync(groupVm)));
+            ConnectionsContextMenu.Items.Add(CreateMenuItem(
+                groupState.ToggleExpandLabel,
+                () =>
+                {
+                    vm.ToggleConnectionGroupExpanded(groupVm);
+                    return Task.CompletedTask;
+                }));
+            ConnectionsContextMenu.Items.Add(new Separator());
+            ConnectionsContextMenu.Items.Add(CreateMenuItem(
+                "Rename Group...",
+                async () => await vm.RenameConnectionGroupAsync(groupVm)));
+
+            if (groupState.CanMoveUp)
+            {
+                ConnectionsContextMenu.Items.Add(CreateMenuItem("Move Up", () =>
+                {
+                    vm.MoveConnectionGroupUp(groupVm);
+                    return Task.CompletedTask;
+                }));
+            }
+
+            if (groupState.CanMoveDown)
+            {
+                ConnectionsContextMenu.Items.Add(CreateMenuItem("Move Down", () =>
+                {
+                    vm.MoveConnectionGroupDown(groupVm);
+                    return Task.CompletedTask;
+                }));
+            }
+
+            ConnectionsContextMenu.Items.Add(new Separator());
+            var deleteGroupItem = CreateMenuItem(
+                "Delete Group",
+                () =>
+                {
+                    vm.TryDeleteConnectionGroup(groupVm);
+                    return Task.CompletedTask;
+                },
+                isEnabled: groupState.CanDelete);
+            if (!groupState.CanDelete && !string.IsNullOrWhiteSpace(groupState.DeleteDisabledTooltip))
+            {
+                ToolTip.SetShowOnDisabled(deleteGroupItem, true);
+                ToolTip.SetTip(deleteGroupItem, groupState.DeleteDisabledTooltip);
+            }
+            ConnectionsContextMenu.Items.Add(deleteGroupItem);
+            return;
+        }
+
+        if (selectedRow.Connection is not { } item)
         {
             e.Cancel = true;
             return;
@@ -550,8 +877,6 @@ public partial class MainWindow : Window
             item.IsConnected,
             vm.ActiveEffectiveEngine,
             vm.ActiveDatabase);
-
-        ConnectionsContextMenu.Items.Clear();
 
         if (state.ShowConnect)
             ConnectionsContextMenu.Items.Add(CreateMenuItem("Connect", async () => await vm.ConnectAsync(item)));
@@ -571,6 +896,7 @@ public partial class MainWindow : Window
             ConnectionsContextMenu.Items.Add(CreateMenuItem("Refresh", async () => await vm.RefreshConnectionContextAsync()));
 
         ConnectionsContextMenu.Items.Add(CreateMenuItem("Edit", async () => await vm.EditConnectionCommand.ExecuteAsync(item)));
+        ConnectionsContextMenu.Items.Add(BuildMoveToGroupSubmenu(vm, item));
         ConnectionsContextMenu.Items.Add(new Separator());
         ConnectionsContextMenu.Items.Add(CreateMenuItem(
             "Backup Database...",
@@ -593,6 +919,47 @@ public partial class MainWindow : Window
 
         ConnectionsContextMenu.Items.Add(new Separator());
         ConnectionsContextMenu.Items.Add(CreateMenuItem("Delete", async () => await vm.DeleteConnectionCommand.ExecuteAsync(item)));
+    }
+
+    private static MenuItem BuildMoveToGroupSubmenu(MainWindowViewModel vm, ConnectionItemViewModel item)
+    {
+        var submenu = new MenuItem { Header = "Move to Group" };
+
+        foreach (var group in vm.ConnectionGroups)
+        {
+            bool isCurrent = string.Equals(item.GroupId, group.Id, StringComparison.OrdinalIgnoreCase);
+            var targetGroupId = group.Id;
+            var header = isCurrent ? $"✓ {group.Name}" : group.Name;
+            submenu.Items.Add(CreateMenuItem(
+                header,
+                () =>
+                {
+                    vm.AssignConnectionToGroup(item, targetGroupId);
+                    return Task.CompletedTask;
+                },
+                isEnabled: !isCurrent));
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.GroupId))
+        {
+            if (submenu.Items.Count > 0)
+                submenu.Items.Add(new Separator());
+
+            submenu.Items.Add(CreateMenuItem("Remove from Group", () =>
+            {
+                vm.AssignConnectionToGroup(item, null);
+                return Task.CompletedTask;
+            }));
+        }
+
+        if (submenu.Items.Count > 0)
+            submenu.Items.Add(new Separator());
+
+        submenu.Items.Add(CreateMenuItem(
+            "+ New Group...",
+            async () => await vm.MoveConnectionToNewGroupAsync(item)));
+
+        return submenu;
     }
 
     private void OnSchemaTreePointerPressed(object? sender, PointerPressedEventArgs e)
@@ -799,11 +1166,79 @@ public partial class MainWindow : Window
 
     private async void OnConnectionDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel vm
-            && ConnectionsList.SelectedItem is ConnectionItemViewModel item
-            && !item.IsConnected)
+        if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+
+        if (DataContext is not MainWindowViewModel vm
+            || ConnectionsList.SelectedItem is not ConnectionTreeRowViewModel row)
+        {
+            return;
+        }
+
+        if (row.IsGroup && row.Group is not null)
+        {
+            vm.ToggleConnectionGroupExpanded(row.Group);
+        }
+        else if (row.Connection is { IsConnected: false } item)
         {
             await vm.ConnectAsync(item);
+        }
+    }
+
+    private void OnConnectionGroupChevronClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm
+            && (sender as Control)?.DataContext is ConnectionTreeRowViewModel { Group: not null } row)
+        {
+            vm.ToggleConnectionGroupExpanded(row.Group);
+            e.Handled = true;
+        }
+    }
+
+    private async void OnConnectionsListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm
+            || ConnectionsList.SelectedItem is not ConnectionTreeRowViewModel row)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Right && row.IsGroup && row.Group is { IsExpanded: false } expandGroup)
+        {
+            vm.SetConnectionGroupExpanded(expandGroup, true);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Left)
+        {
+            if (row.IsGroup && row.Group is { IsExpanded: true } collapseGroup)
+            {
+                vm.SetConnectionGroupExpanded(collapseGroup, false);
+                e.Handled = true;
+            }
+            else if (row.IsGroupedConnection && row.Connection is not null)
+            {
+                var parentRow = vm.ConnectionTree.FirstOrDefault(r =>
+                    r.IsGroup && string.Equals(r.Group?.Id, row.Connection.GroupId, StringComparison.OrdinalIgnoreCase));
+                if (parentRow is not null)
+                {
+                    ConnectionsList.SelectedItem = parentRow;
+                    ConnectionsList.ScrollIntoView(parentRow);
+                    e.Handled = true;
+                }
+            }
+        }
+        else if (e.Key == Key.Enter)
+        {
+            if (row.IsGroup && row.Group is not null)
+            {
+                vm.ToggleConnectionGroupExpanded(row.Group);
+                e.Handled = true;
+            }
+            else if (row.Connection is { IsConnected: false } item)
+            {
+                await vm.ConnectAsync(item);
+                e.Handled = true;
+            }
         }
     }
 
@@ -990,7 +1425,13 @@ public partial class MainWindow : Window
     private async void OnQuickConnectionItemClick(object? sender, RoutedEventArgs e)
     {
         var vm = DataContext as MainWindowViewModel;
-        var item = (sender as Control)?.DataContext as ConnectionItemViewModel;
+        var dataContext = (sender as Control)?.DataContext;
+        var item = dataContext switch
+        {
+            QuickConnectionRowViewModel row => row.Connection,
+            ConnectionItemViewModel conn => conn,
+            _ => null
+        };
         ConnectionPickerButton.Flyout?.Hide();
         if (vm is not null && item is not null && !item.IsConnected)
             await vm.ConnectAsync(item);

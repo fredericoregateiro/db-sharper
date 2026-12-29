@@ -190,4 +190,18 @@ public partial class SettingsView : UserControl
         _dragSourceItem = null;
         _isDragging = false;
     }
+
+    private void OnConnectionCardGroupSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel vm
+            || sender is not ComboBox { DataContext: ConnectionItemViewModel item, SelectedItem: ConnectionGroupOption option })
+        {
+            return;
+        }
+
+        if (string.Equals(item.GroupId, option.Id, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        vm.AssignConnectionToGroup(item, option.Id);
+    }
 }

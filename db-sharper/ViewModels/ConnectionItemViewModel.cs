@@ -31,8 +31,16 @@ public partial class ConnectionItemViewModel(ConnectionProfile profile) : Observ
     [ObservableProperty]
     public partial bool IsDropTargetAfter { get; set; }
 
+    [ObservableProperty]
+    public partial string? GroupName { get; set; }
+
+    [ObservableProperty]
+    public partial ConnectionGroupOption? SelectedGroupOption { get; set; }
+
     public string Id => Profile.Id;
     public string Name => Profile.Name;
+    public string? GroupId => Profile.GroupId;
+    public bool HasGroup => !string.IsNullOrWhiteSpace(GroupName);
     public string EngineBadge => Profile.Engine switch
     {
         DatabaseEngine.Sqlite => "SQLite",
@@ -45,18 +53,42 @@ public partial class ConnectionItemViewModel(ConnectionProfile profile) : Observ
     public bool IsPostgres => Profile.Engine == DatabaseEngine.PostgreSql;
     public bool IsMySql => Profile.Engine == DatabaseEngine.MySql;
     public bool IsMariaDb => Profile.Engine == DatabaseEngine.MariaDb;
+    public bool UsesSshTunnel => Profile.UsesSshTunnel;
     public string Endpoint => Profile.GetDisplayEndpoint();
-    public string FullEndpointDetail => Profile.Engine == DatabaseEngine.Sqlite
-        ? (string.IsNullOrWhiteSpace(Profile.FilePath) ? "(no file path)" : Profile.FilePath)
-        : string.IsNullOrWhiteSpace(Profile.Database)
-            ? $"{Profile.Host}:{Profile.Port}"
-            : $"{Profile.Host}:{Profile.Port}/{Profile.Database}";
+    public string FullEndpointDetail
+    {
+        get
+        {
+            if (Profile.Engine == DatabaseEngine.Sqlite)
+                return string.IsNullOrWhiteSpace(Profile.FilePath) ? "(no file path)" : Profile.FilePath;
+
+            var baseEndpoint = string.IsNullOrWhiteSpace(Profile.Database)
+                ? $"{Profile.Host}:{Profile.Port}"
+                : $"{Profile.Host}:{Profile.Port}/{Profile.Database}";
+
+            if (Profile.UsesSshTunnel && Profile.SshTunnel is { } ssh)
+            {
+                var sshUser = string.IsNullOrWhiteSpace(ssh.Username) ? string.Empty : $"{ssh.Username}@";
+                return $"{baseEndpoint} via ssh://{sshUser}{ssh.Host}:{ssh.EffectivePort}";
+            }
+
+            return baseEndpoint;
+        }
+    }
     public string UsernameSummary => Profile.Engine == DatabaseEngine.Sqlite
         ? "Local file"
         : (string.IsNullOrWhiteSpace(Profile.Username) ? "(default user)" : $"User: {Profile.Username}");
-    public string SecuritySummary => Profile.Engine == DatabaseEngine.Sqlite
-        ? string.Empty
-        : $"{(Profile.UseSsl ? "SSL" : "No SSL")} • {(Profile.PromptForPassword ? "Prompt password" : "Saved password")}";
+    public string SecuritySummary
+    {
+        get
+        {
+            if (Profile.Engine == DatabaseEngine.Sqlite)
+                return string.Empty;
+
+            var sslAndPw = $"{(Profile.UseSsl ? "SSL" : "No SSL")} • {(Profile.PromptForPassword ? "Prompt password" : "Saved password")}";
+            return Profile.UsesSshTunnel ? $"SSH • {sslAndPw}" : sslAndPw;
+        }
+    }
     public bool HasSecuritySummary => !string.IsNullOrEmpty(SecuritySummary);
     public string LastConnectedText => Profile.LastConnectedAtUtc.HasValue
         ? $"Last connected {Profile.LastConnectedAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
@@ -76,12 +108,16 @@ public partial class ConnectionItemViewModel(ConnectionProfile profile) : Observ
 
     partial void OnIsConnectedChanged(bool value) => OnPropertyChanged(nameof(ConnectButtonText));
     partial void OnIsTestingChanged(bool value) => OnPropertyChanged(nameof(TestButtonText));
+    partial void OnGroupNameChanged(string? value) => OnPropertyChanged(nameof(HasGroup));
 
     public void NotifyMetadataChanged()
     {
         _accentBrush = null;
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(GroupId));
+        OnPropertyChanged(nameof(HasGroup));
         OnPropertyChanged(nameof(EngineBadge));
+        OnPropertyChanged(nameof(UsesSshTunnel));
         OnPropertyChanged(nameof(Endpoint));
         OnPropertyChanged(nameof(FullEndpointDetail));
         OnPropertyChanged(nameof(UsernameSummary));

@@ -14,10 +14,10 @@ public partial class RestoreBackupDialogViewModel : ObservableObject
     private readonly AppStorageService _storage;
     private readonly DatabaseTransferService _transferService = new();
     private readonly CliToolsConfig _cliTools;
-    private readonly Dictionary<string, string?> _passwordCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ConnectionSecrets> _secretsCache = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _runCts;
 
-    public Func<string, Task<string?>>? PromptPasswordAsync { get; set; }
+    public Func<string, bool, bool, string, Task<CredentialsPromptResult?>>? PromptCredentialsAsync { get; set; }
     public Func<string, Task<string?>>? PickOpenFileAsync { get; set; }
     public Func<string, string, string, Task<bool>>? ConfirmDestructiveSqlAsync { get; set; }
 
@@ -228,8 +228,8 @@ public partial class RestoreBackupDialogViewModel : ObservableObject
                 return;
         }
 
-        var password = await ResolvePasswordAsync(SelectedConnection);
-        if (SelectedConnection.Profile.Engine != DatabaseEngine.Sqlite && SelectedConnection.Profile.PromptForPassword && password is null)
+        var secrets = await ResolveSecretsAsync(SelectedConnection);
+        if (secrets is null)
             return;
 
         IsRunning = true;
@@ -265,7 +265,8 @@ public partial class RestoreBackupDialogViewModel : ObservableObject
         var request = new DatabaseRestoreRequest
         {
             TargetProfile = SelectedConnection.Profile,
-            TargetPassword = password,
+            TargetPassword = secrets.DatabasePassword,
+            TargetSecrets = secrets,
             TargetDatabaseName = TargetDatabaseName,
             InputFilePath = InputFilePath,
             FormatOverride = DetectedFormat,
@@ -358,11 +359,11 @@ public partial class RestoreBackupDialogViewModel : ObservableObject
         IsLoadingDatabases = true;
         try
         {
-            var password = await ResolvePasswordAsync(SelectedConnection);
-            if (SelectedConnection.Profile.PromptForPassword && password is null)
+            var secrets = await ResolveSecretsAsync(SelectedConnection);
+            if (secrets is null)
                 return;
 
-            var dbs = await _transferService.ListDatabasesAsync(SelectedConnection.Profile, password);
+            var dbs = await _transferService.ListDatabasesAsync(SelectedConnection.Profile, secrets);
             ExistingDatabases.Clear();
             foreach (var db in dbs)
                 ExistingDatabases.Add(db);
@@ -378,24 +379,28 @@ public partial class RestoreBackupDialogViewModel : ObservableObject
         }
     }
 
-    private async Task<string?> ResolvePasswordAsync(ConnectionItemViewModel conn)
+    private async Task<ConnectionSecrets?> ResolveSecretsAsync(ConnectionItemViewModel conn)
     {
         if (conn.Profile.Engine == DatabaseEngine.Sqlite)
-            return null;
+            return ConnectionSecrets.Empty;
 
-        if (!conn.Profile.PromptForPassword)
-            return _storage.DecryptPassword(conn.Profile);
+        if (!conn.Profile.RequiresPasswordPromptOnConnect)
+            return _storage.DecryptSecrets(conn.Profile, _cliTools.SshPath);
 
-        if (_passwordCache.TryGetValue(conn.Id, out var cached))
+        if (_secretsCache.TryGetValue(conn.Id, out var cached))
             return cached;
 
-        if (PromptPasswordAsync is null)
-            return null;
+        var resolved = await ConnectionSecretsResolver.ResolveAsync(
+            _storage,
+            conn.Profile,
+            conn.Name,
+            _cliTools.SshPath,
+            PromptCredentialsAsync);
 
-        var entered = await PromptPasswordAsync(conn.Name);
-        if (entered is not null)
-            _passwordCache[conn.Id] = entered;
-        return entered;
+        if (resolved is not null)
+            _secretsCache[conn.Id] = resolved;
+
+        return resolved;
     }
 
     private static string FormatDisplayName(BackupFormat format) => format switch

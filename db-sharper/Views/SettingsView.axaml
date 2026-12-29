@@ -1142,22 +1142,146 @@
                                            FontSize="17"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="Create, reorder, edit, duplicate, test, connect, or remove saved database connection profiles."
+                                <TextBlock Text="Create, group, reorder, edit, duplicate, test, connect, or remove saved database connection profiles."
                                            FontSize="12.5"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </StackPanel>
-                            <Button Grid.Column="1"
-                                    Classes="primary-btn"
-                                    Content="+ New Connection"
-                                    VerticalAlignment="Center"
-                                    Command="{Binding NewConnectionCommand}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Classes="toolbar-btn"
+                                        Content="+ New Group"
+                                        Command="{Binding NewGroupCommand}" />
+                                <Button Classes="primary-btn"
+                                        Content="+ New Connection"
+                                        Command="{Binding NewConnectionCommand}" />
+                            </StackPanel>
                         </Grid>
 
-                        <TextBox Classes="compact"
-                                 Text="{Binding ConnectionFilter}"
-                                 PlaceholderText="Filter connections by name, engine, host, path, or environment..." />
+                        <!-- Connection Groups Section -->
+                        <StackPanel IsVisible="{Binding HasAnyGroups}" Spacing="8">
+                            <TextBlock Text="CONNECTION GROUPS"
+                                       FontSize="11"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="2,0,0,0" />
 
-                        <TextBlock Text="Clear the filter to reorder connections."
+                            <ItemsControl ItemsSource="{Binding Groups}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ConnectionGroupItemViewModel">
+                                        <Border Classes="settings-card" Margin="0,0,0,8" Padding="12,10">
+                                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
+                                                <StackPanel Grid.Column="0"
+                                                            Orientation="Horizontal"
+                                                            Spacing="2"
+                                                            VerticalAlignment="Center"
+                                                            IsVisible="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).HasMultipleGroups}">
+                                                    <Button Classes="reorder-btn"
+                                                            IsEnabled="{Binding CanMoveUp}"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).MoveGroupUpCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            ToolTip.Tip="Move group up">
+                                                        <Path Width="10"
+                                                              Height="6"
+                                                              Stretch="Uniform"
+                                                              Stroke="{DynamicResource TextSecondaryBrush}"
+                                                              StrokeThickness="1.6"
+                                                              StrokeLineCap="Round"
+                                                              StrokeJoin="Round"
+                                                              Data="M1,5 L5,1 L9,5" />
+                                                    </Button>
+                                                    <Button Classes="reorder-btn"
+                                                            IsEnabled="{Binding CanMoveDown}"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).MoveGroupDownCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            ToolTip.Tip="Move group down">
+                                                        <Path Width="10"
+                                                              Height="6"
+                                                              Stretch="Uniform"
+                                                              Stroke="{DynamicResource TextSecondaryBrush}"
+                                                              StrokeThickness="1.6"
+                                                              StrokeLineCap="Round"
+                                                              StrokeJoin="Round"
+                                                              Data="M1,1 L5,5 L9,1" />
+                                                    </Button>
+                                                </StackPanel>
+
+                                                <Path Grid.Column="1"
+                                                      Width="16"
+                                                      Height="14"
+                                                      Stretch="Uniform"
+                                                      Stroke="#F59E0B"
+                                                      StrokeThickness="1.5"
+                                                      StrokeLineCap="Round"
+                                                      StrokeJoin="Round"
+                                                      VerticalAlignment="Center"
+                                                      Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z" />
+
+                                                <WrapPanel Grid.Column="2" Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}"
+                                                               FontSize="13.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Background="{DynamicResource PanelHeaderBgBrush}"
+                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding CountBadge}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                </WrapPanel>
+
+                                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="Rename"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).RenameGroupCommand}"
+                                                            CommandParameter="{Binding}" />
+
+                                                    <Button Classes="toolbar-btn"
+                                                            Content="Delete"
+                                                            IsVisible="{Binding !IsPendingDelete}"
+                                                            IsEnabled="{Binding CanDelete}"
+                                                            ToolTip.ShowOnDisabled="True"
+                                                            ToolTip.Tip="{Binding DeleteTooltip}"
+                                                            Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).RequestDeleteGroupCommand}"
+                                                            CommandParameter="{Binding}" />
+
+                                                    <StackPanel Orientation="Horizontal"
+                                                                Spacing="6"
+                                                                IsVisible="{Binding IsPendingDelete}">
+                                                        <Button Classes="danger-btn"
+                                                                Content="Confirm Delete"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConfirmDeleteGroupCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="toolbar-btn"
+                                                                Content="Cancel"
+                                                                Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).CancelDeleteGroupCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                            <TextBox Grid.Column="0"
+                                     Classes="compact"
+                                     Text="{Binding ConnectionFilter}"
+                                     PlaceholderText="Filter connections by name, group, engine, host, path, or environment..." />
+                            <ComboBox Grid.Column="1"
+                                      Width="190"
+                                      ItemsSource="{Binding GroupFilterOptions}"
+                                      SelectedItem="{Binding SelectedGroupFilter}"
+                                      IsVisible="{Binding HasAnyGroups}"
+                                      ToolTip.Tip="Filter by group" />
+                        </Grid>
+
+                        <TextBlock Text="Clear the filter and select All Groups to reorder connections."
                                    IsVisible="{Binding ShowReorderDisabledHint}"
                                    FontSize="11.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
@@ -1220,9 +1344,11 @@
                                     <Grid Margin="0,0,0,10">
                                         <Border Classes="settings-card connection-card"
                                                 DragDrop.AllowDrop="True">
-                                            <Grid ColumnDefinitions="Auto,4,*,Auto" ColumnSpacing="12">
+                                            <Grid ColumnDefinitions="Auto,4,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
                                                 <!-- Reorder Controls -->
                                                 <StackPanel Grid.Column="0"
+                                                            Grid.Row="0"
+                                                            Grid.RowSpan="2"
                                                             Orientation="Horizontal"
                                                             Spacing="4"
                                                             VerticalAlignment="Center"
@@ -1275,15 +1401,18 @@
 
                                                 <!-- Environment Accent Bar -->
                                                 <Border Grid.Column="1"
+                                                        Grid.Row="0"
+                                                        Grid.RowSpan="2"
                                                         CornerRadius="2"
                                                         Background="{Binding AccentBrush}" />
 
                                                 <!-- Connection Metadata -->
-                                                <StackPanel Grid.Column="2" Spacing="5">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <StackPanel Grid.Column="2" Grid.Row="0" Spacing="5">
+                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
                                                         <TextBlock Text="{Binding Name}"
                                                                    FontSize="14.5"
                                                                    FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"
                                                                    VerticalAlignment="Center"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
 
@@ -1309,6 +1438,19 @@
                                                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                                                         </Border>
 
+                                                        <Border IsVisible="{Binding UsesSshTunnel}"
+                                                                Background="{DynamicResource PanelHeaderBgBrush}"
+                                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="SSH"
+                                                                       FontSize="10.5"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        </Border>
+
                                                         <Border Background="{DynamicResource PanelHeaderBgBrush}"
                                                                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                                                                 BorderThickness="1"
@@ -1318,6 +1460,29 @@
                                                             <TextBlock Text="{Binding EnvironmentLabel}"
                                                                        FontSize="10.5"
                                                                        Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        </Border>
+
+                                                        <Border IsVisible="{Binding HasGroup}"
+                                                                Background="{DynamicResource PanelHeaderBgBrush}"
+                                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                <Path Width="11"
+                                                                      Height="9"
+                                                                      Stretch="Uniform"
+                                                                      Stroke="#F59E0B"
+                                                                      StrokeThickness="1.5"
+                                                                      StrokeLineCap="Round"
+                                                                      StrokeJoin="Round"
+                                                                      VerticalAlignment="Center"
+                                                                      Data="M1.5,3 A1,1 0 0 1 2.5,2 H6 L7.5,3.5 H12.5 A1,1 0 0 1 13.5,4.5 V10.5 A1,1 0 0 1 12.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 Z" />
+                                                                <TextBlock Text="{Binding GroupName}"
+                                                                           FontSize="10.5"
+                                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                            </StackPanel>
                                                         </Border>
 
                                                         <Border Background="{DynamicResource PanelHeaderBgBrush}"
@@ -1330,15 +1495,16 @@
                                                                        FontSize="10.5"
                                                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                                                         </Border>
-                                                    </StackPanel>
+                                                    </WrapPanel>
 
                                                     <TextBlock Text="{Binding FullEndpointDetail}"
                                                                FontFamily="Cascadia Code, Consolas, monospace"
                                                                FontSize="12"
                                                                TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding FullEndpointDetail}"
                                                                Foreground="{DynamicResource TextSecondaryBrush}" />
 
-                                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="4">
                                                         <TextBlock Text="{Binding UsernameSummary}"
                                                                    FontSize="11.5"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -1349,33 +1515,50 @@
                                                         <TextBlock Text="{Binding LastConnectedText}"
                                                                    FontSize="11.5"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    </StackPanel>
+                                                    </WrapPanel>
                                                 </StackPanel>
 
                                                 <!-- Action Buttons -->
-                                                <StackPanel Grid.Column="3"
-                                                            Orientation="Horizontal"
-                                                            Spacing="6"
-                                                            VerticalAlignment="Center">
+                                                <WrapPanel Grid.Column="2"
+                                                           Grid.Row="1"
+                                                           Orientation="Horizontal"
+                                                           ItemSpacing="6"
+                                                           LineSpacing="6"
+                                                           VerticalAlignment="Center">
+                                                    <ComboBox Width="132"
+                                                              FontSize="11.5"
+                                                              Padding="7,2"
+                                                              MinHeight="26"
+                                                              VerticalAlignment="Center"
+                                                              IsVisible="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).HasAnyGroups}"
+                                                              ItemsSource="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).AssignableGroupOptions}"
+                                                              SelectedItem="{Binding SelectedGroupOption, Mode=OneWay}"
+                                                              SelectionChanged="OnConnectionCardGroupSelectionChanged"
+                                                              ToolTip.Tip="Move connection to group" />
                                                     <Button Classes="toolbar-btn"
+                                                            VerticalAlignment="Center"
                                                             Content="{Binding ConnectButtonText}"
                                                             Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).ConnectOrDisconnectCommand}"
                                                             CommandParameter="{Binding}" />
                                                     <Button Classes="toolbar-btn"
+                                                            VerticalAlignment="Center"
                                                             Content="{Binding TestButtonText}"
                                                             IsEnabled="{Binding !IsTesting}"
                                                             Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).TestConnectionCommand}"
                                                             CommandParameter="{Binding}" />
                                                     <Button Classes="toolbar-btn"
+                                                            VerticalAlignment="Center"
                                                             Content="Edit"
                                                             Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).EditConnectionCommand}"
                                                             CommandParameter="{Binding}" />
                                                     <Button Classes="toolbar-btn"
+                                                            VerticalAlignment="Center"
                                                             Content="Duplicate"
                                                             Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).DuplicateConnectionCommand}"
                                                             CommandParameter="{Binding}" />
 
                                                     <Button Classes="toolbar-btn"
+                                                            VerticalAlignment="Center"
                                                             Content="Delete"
                                                             IsVisible="{Binding !IsPendingDelete}"
                                                             Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).RequestDeleteConnectionCommand}"
@@ -1383,6 +1566,7 @@
 
                                                     <StackPanel Orientation="Horizontal"
                                                                 Spacing="6"
+                                                                VerticalAlignment="Center"
                                                                 IsVisible="{Binding IsPendingDelete}">
                                                         <Button Classes="danger-btn"
                                                                 Content="Confirm Delete"
@@ -1393,7 +1577,7 @@
                                                                 Command="{Binding #SettingsRoot.((vm:SettingsViewModel)DataContext).CancelDeleteConnectionCommand}"
                                                                 CommandParameter="{Binding}" />
                                                     </StackPanel>
-                                                </StackPanel>
+                                                </WrapPanel>
                                             </Grid>
                                         </Border>
 

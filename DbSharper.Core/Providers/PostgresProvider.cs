@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using DbSharper.Core.Models;
 using DbSharper.Core.Sql;
+using DbSharper.Core.Ssh;
 using Npgsql;
 
 namespace DbSharper.Core.Providers;
@@ -35,27 +37,51 @@ public sealed class PostgresProvider : IDatabaseProvider
         return builder.ConnectionString;
     }
 
-    public async Task TestConnectionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default)
+    [OverloadResolutionPriority(1)]
+    public Task TestConnectionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default) =>
+        TestConnectionAsync(profile, new ConnectionSecrets(DatabasePassword: passwordOverride), ct);
+
+    public async Task TestConnectionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default)
     {
-        await using var conn = new NpgsqlConnection(BuildConnectionString(profile, passwordOverride));
+        await using var tunnel = await SshTunnelManager.OpenIfEnabledAsync(profile, secrets, ct).ConfigureAwait(false);
+        var effectiveProfile = tunnel?.CreateTunneledProfile(profile) ?? profile;
+        await using var conn = new NpgsqlConnection(BuildConnectionString(effectiveProfile, secrets?.DatabasePassword));
         await conn.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT 1";
         await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default)
+    [OverloadResolutionPriority(1)]
+    public Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default) =>
+        OpenSessionAsync(profile, new ConnectionSecrets(DatabasePassword: passwordOverride), ct);
+
+    public async Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default)
     {
-        var conn = new NpgsqlConnection(BuildConnectionString(profile, passwordOverride));
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        return new PostgresSession(profile, passwordOverride, conn);
+        var tunnel = await SshTunnelManager.OpenIfEnabledAsync(profile, secrets, ct).ConfigureAwait(false);
+        var effectiveProfile = tunnel?.CreateTunneledProfile(profile) ?? profile;
+        var conn = new NpgsqlConnection(BuildConnectionString(effectiveProfile, secrets?.DatabasePassword));
+        try
+        {
+            await conn.OpenAsync(ct).ConfigureAwait(false);
+            return new PostgresSession(profile, effectiveProfile, secrets?.DatabasePassword, conn, tunnel);
+        }
+        catch
+        {
+            await conn.DisposeAsync().ConfigureAwait(false);
+            if (tunnel is not null)
+                await tunnel.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 }
 
 internal sealed class PostgresSession : IDatabaseSession
 {
     private NpgsqlConnection _connection;
+    private readonly ConnectionProfile _effectiveProfile;
     private readonly string? _password;
+    private readonly SshTunnelLease? _tunnel;
     private readonly TableMetadataCache _metadataCache = new();
     private string? _cachedCurrentSchema;
 
@@ -64,11 +90,18 @@ internal sealed class PostgresSession : IDatabaseSession
     public string CurrentDatabase { get; private set; }
     public bool SupportsDatabaseSwitching => true;
 
-    public PostgresSession(ConnectionProfile profile, string? password, NpgsqlConnection connection)
+    public PostgresSession(
+        ConnectionProfile profile,
+        ConnectionProfile effectiveProfile,
+        string? password,
+        NpgsqlConnection connection,
+        SshTunnelLease? tunnel)
     {
         Profile = profile;
+        _effectiveProfile = effectiveProfile;
         _password = password;
         _connection = connection;
+        _tunnel = tunnel;
         CurrentDatabase = !string.IsNullOrWhiteSpace(connection.Database)
             ? connection.Database
             : (!string.IsNullOrWhiteSpace(profile.Database) ? profile.Database.Trim() : "postgres");
@@ -101,7 +134,7 @@ internal sealed class PostgresSession : IDatabaseSession
             throw new ArgumentException("Database name cannot be empty.", nameof(database));
 
         var target = database.Trim();
-        var newConn = new NpgsqlConnection(PostgresProvider.BuildConnectionString(Profile, _password, target));
+        var newConn = new NpgsqlConnection(PostgresProvider.BuildConnectionString(_effectiveProfile, _password, target));
         await newConn.OpenAsync(ct).ConfigureAwait(false);
 
         var oldConn = _connection;
@@ -992,5 +1025,10 @@ internal sealed class PostgresSession : IDatabaseSession
         }
     }
 
-    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _connection.DisposeAsync().ConfigureAwait(false);
+        if (_tunnel is not null)
+            await _tunnel.DisposeAsync().ConfigureAwait(false);
+    }
 }

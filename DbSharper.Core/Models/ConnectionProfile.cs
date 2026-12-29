@@ -1,9 +1,12 @@
+using System.Text.Json.Serialization;
+
 namespace DbSharper.Core.Models;
 
 public sealed class ConnectionProfile
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "New Connection";
+    public string? GroupId { get; set; }
     public DatabaseEngine Engine { get; set; } = DatabaseEngine.Sqlite;
     public EnvironmentKind Environment { get; set; } = EnvironmentKind.Development;
     public string? CustomColorHex { get; set; }
@@ -21,6 +24,21 @@ public sealed class ConnectionProfile
     public bool PromptForPassword { get; set; }
     public bool UseSsl { get; set; }
     public string AdditionalParameters { get; set; } = string.Empty;
+
+    public SshTunnelConfig? SshTunnel { get; set; }
+
+    [JsonIgnore]
+    public bool UsesSshTunnel => Engine != DatabaseEngine.Sqlite && SshTunnel is { Enabled: true };
+
+    [JsonIgnore]
+    public bool RequiresPasswordPromptOnConnect => Engine != DatabaseEngine.Sqlite
+        && (PromptForPassword
+            || (SshTunnel is
+            {
+                Enabled: true,
+                PromptForSecret: true,
+                AuthMethod: SshAuthMethod.Password or SshAuthMethod.PrivateKey
+            }));
 
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastConnectedAtUtc { get; set; }
@@ -40,10 +58,20 @@ public sealed class ConnectionProfile
             ? $"{Host}:{Port}"
             : $"{Host}:{Port}/{Database}";
 
+    public ConnectionProfile WithEndpoint(string host, int port)
+    {
+        var clone = Clone();
+        clone.Host = host;
+        clone.Port = port;
+        clone.SshTunnel = null;
+        return clone;
+    }
+
     public ConnectionProfile Clone() => new()
     {
         Id = Id,
         Name = Name,
+        GroupId = GroupId,
         Engine = Engine,
         Environment = Environment,
         CustomColorHex = CustomColorHex,
@@ -57,6 +85,7 @@ public sealed class ConnectionProfile
         PromptForPassword = PromptForPassword,
         UseSsl = UseSsl,
         AdditionalParameters = AdditionalParameters,
+        SshTunnel = SshTunnel?.Clone(),
         CreatedAtUtc = CreatedAtUtc,
         LastConnectedAtUtc = LastConnectedAtUtc
     };

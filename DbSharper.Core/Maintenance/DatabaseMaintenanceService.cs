@@ -3,6 +3,7 @@ using System.Globalization;
 using DbSharper.Core.Models;
 using DbSharper.Core.Providers;
 using DbSharper.Core.Sql;
+using DbSharper.Core.Ssh;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using Npgsql;
@@ -237,7 +238,10 @@ public sealed class DatabaseMaintenanceService
             IsIndeterminate: true,
             LogLine: sql));
 
-        var connStr = PostgresProvider.BuildConnectionString(request.Profile, request.Password, dbName);
+        var secrets = request.ResolveSecrets();
+        await using var tunnel = await SshTunnelManager.OpenIfEnabledAsync(request.Profile, secrets, ct).ConfigureAwait(false);
+        var effectiveProfile = tunnel?.CreateTunneledProfile(request.Profile) ?? request.Profile;
+        var connStr = PostgresProvider.BuildConnectionString(effectiveProfile, secrets.DatabasePassword, dbName);
         await using var conn = new NpgsqlConnection(connStr);
         await conn.OpenAsync(ct).ConfigureAwait(false);
 
@@ -449,7 +453,10 @@ public sealed class DatabaseMaintenanceService
         if (string.IsNullOrWhiteSpace(dbName))
             throw new InvalidOperationException("A target database must be selected before running MySQL/MariaDB maintenance.");
 
-        var connStr = MySqlProvider.BuildConnectionString(request.Profile, request.Password, dbName);
+        var secrets = request.ResolveSecrets();
+        await using var tunnel = await SshTunnelManager.OpenIfEnabledAsync(request.Profile, secrets, ct).ConfigureAwait(false);
+        var effectiveProfile = tunnel?.CreateTunneledProfile(request.Profile) ?? request.Profile;
+        var connStr = MySqlProvider.BuildConnectionString(effectiveProfile, secrets.DatabasePassword, dbName);
         await using var conn = new MySqlConnection(connStr);
         await conn.OpenAsync(ct).ConfigureAwait(false);
 

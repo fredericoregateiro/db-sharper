@@ -60,10 +60,14 @@ public sealed class DatabaseMaintenanceRequest
     public required ConnectionProfile Profile { get; init; }
     public DatabaseEngine EffectiveEngine { get; init; }
     public string? Password { get; init; }
+    public ConnectionSecrets? Secrets { get; init; }
     public string? DatabaseName { get; init; }
     public string? SchemaName { get; init; }
     public string? TableName { get; init; }
     public required MaintenanceOperationDescriptor Operation { get; init; }
+
+    public ConnectionSecrets ResolveSecrets() =>
+        Secrets ?? new ConnectionSecrets(DatabasePassword: Password);
 
     public DatabaseEngine ResolvedEngine =>
         Operation.Engine != default || EffectiveEngine != default

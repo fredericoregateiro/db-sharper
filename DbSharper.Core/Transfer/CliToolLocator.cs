@@ -10,6 +10,7 @@ public static class CliToolLocator
     public const string PsqlKey = "psql";
     public const string MySqlDumpKey = "mysqldump";
     public const string MySqlClientKey = "mysql";
+    public const string SshKey = "ssh";
 
     public static IReadOnlyList<CliToolStatus> DetectAll(CliToolsConfig? config = null) =>
     [
@@ -17,7 +18,8 @@ public static class CliToolLocator
         DetectTool(PgRestoreKey, config),
         DetectTool(PsqlKey, config),
         DetectTool(MySqlDumpKey, config),
-        DetectTool(MySqlClientKey, config)
+        DetectTool(MySqlClientKey, config),
+        DetectTool(SshKey, config)
     ];
 
     public static CliToolStatus DetectTool(
@@ -33,7 +35,7 @@ public static class CliToolLocator
             var trimmed = customPath.Trim();
             if (File.Exists(trimmed))
             {
-                var version = TryGetVersion(trimmed);
+                var version = TryGetVersion(trimmed, toolKey);
                 return new CliToolStatus(toolKey, displayName, true, trimmed, version, IsCustomPath: true);
             }
 
@@ -45,7 +47,7 @@ public static class CliToolLocator
             var found = FindExecutable(candidateName);
             if (found is not null)
             {
-                var version = TryGetVersion(found);
+                var version = TryGetVersion(found, toolKey);
                 return new CliToolStatus(toolKey, displayName, true, found, version, IsCustomPath: false);
             }
         }
@@ -60,6 +62,7 @@ public static class CliToolLocator
         PsqlKey => "psql (PostgreSQL SQL Restore)",
         MySqlDumpKey => "mysqldump / mariadb-dump (MySQL Backup)",
         MySqlClientKey => "mysql / mariadb (MySQL Restore)",
+        SshKey => "ssh (OpenSSH Tunnel Client)",
         _ => toolKey
     };
 
@@ -70,6 +73,7 @@ public static class CliToolLocator
         PsqlKey => config?.PsqlPath,
         MySqlDumpKey => config?.MySqlDumpPath,
         MySqlClientKey => config?.MySqlClientPath,
+        SshKey => config?.SshPath,
         _ => null
     };
 
@@ -87,6 +91,7 @@ public static class CliToolLocator
             MySqlClientKey => preferredEngine == DatabaseEngine.MariaDb
                 ? [$"mariadb{ext}", $"mysql{ext}"]
                 : [$"mysql{ext}", $"mariadb{ext}"],
+            SshKey => [$"ssh{ext}"],
             _ => [$"{toolKey}{ext}"]
         };
     }
@@ -134,6 +139,22 @@ public static class CliToolLocator
     {
         if (OperatingSystem.IsWindows())
         {
+            if (exeName.StartsWith("ssh", StringComparison.OrdinalIgnoreCase))
+            {
+                var systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+                if (!string.IsNullOrWhiteSpace(systemDir))
+                    yield return Path.Combine(systemDir, "OpenSSH");
+
+                var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                if (!string.IsNullOrWhiteSpace(programFiles))
+                {
+                    yield return Path.Combine(programFiles, "OpenSSH");
+                    yield return Path.Combine(programFiles, "Git", "usr", "bin");
+                }
+
+                yield break;
+            }
+
             var roots = new[]
             {
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -216,7 +237,7 @@ public static class CliToolLocator
         }
     }
 
-    private static string? TryGetVersion(string exePath)
+    private static string? TryGetVersion(string exePath, string toolKey)
     {
         try
         {
@@ -231,7 +252,7 @@ public static class CliToolLocator
                     CreateNoWindow = true
                 }
             };
-            proc.StartInfo.ArgumentList.Add("--version");
+            proc.StartInfo.ArgumentList.Add(toolKey == SshKey ? "-V" : "--version");
 
             if (!proc.Start())
                 return null;

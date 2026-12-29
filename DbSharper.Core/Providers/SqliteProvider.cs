@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using DbSharper.Core.Models;
 using DbSharper.Core.Sql;
@@ -23,6 +24,10 @@ public sealed class SqliteProvider : IDatabaseProvider
         return builder.ConnectionString;
     }
 
+    public Task TestConnectionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default) =>
+        TestConnectionAsync(profile, secrets?.DatabasePassword, ct);
+
+    [OverloadResolutionPriority(1)]
     public async Task TestConnectionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(profile.FilePath))
@@ -35,6 +40,10 @@ public sealed class SqliteProvider : IDatabaseProvider
         await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
     }
 
+    public Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, ConnectionSecrets? secrets, CancellationToken ct = default) =>
+        OpenSessionAsync(profile, secrets?.DatabasePassword, ct);
+
+    [OverloadResolutionPriority(1)]
     public async Task<IDatabaseSession> OpenSessionAsync(ConnectionProfile profile, string? passwordOverride, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(profile.FilePath))

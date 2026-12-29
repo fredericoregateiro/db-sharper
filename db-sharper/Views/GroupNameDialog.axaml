@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DbSharper.ViewModels"
+        x:Class="DbSharper.Views.GroupNameDialog"
+        x:DataType="vm:GroupNameDialogViewModel"
+        Title="{Binding Title}"
+        Icon="/Assets/app-icon.ico"
+        Width="400"
+        MinHeight="160"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Grid RowDefinitions="Auto,Auto,Auto" Margin="18" RowSpacing="10">
+        <TextBlock Grid.Row="0"
+                   Text="{Binding PromptText}"
+                   FontSize="13.5"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+
+        <StackPanel Grid.Row="1" Spacing="6">
+            <TextBox x:Name="GroupNameInput"
+                     Classes="compact"
+                     Text="{Binding GroupName, Mode=TwoWay}"
+                     PlaceholderText="e.g. MOBILE, DESKTOP, PRODUCTION" />
+
+            <TextBlock Text="{Binding ValidationError}"
+                       IsVisible="{Binding HasValidationError}"
+                       FontSize="11.5"
+                       TextWrapping="Wrap"
+                       Foreground="#F87171" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+            <Button Classes="toolbar-btn" Content="Cancel" Click="OnCancelClick" />
+            <Button Classes="primary-btn"
+                    Content="{Binding ConfirmButtonText}"
+                    IsEnabled="{Binding CanConfirm}"
+                    Click="OnConfirmClick"
+                    IsDefault="True" />
+        </StackPanel>
+    </Grid>
+</Window>

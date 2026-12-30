@@ -73,6 +73,7 @@ public sealed class SqlEditableTargetAnalyzerTests
     [InlineData("SELECT status FROM orders HAVING COUNT(*) > 1", "Aggregated")]
     [InlineData("SELECT id FROM orders UNION SELECT id FROM customers", "Set-operation")]
     [InlineData("SELECT * FROM (SELECT id FROM orders) sub", "Subquery")]
+    [InlineData("SELECT * FROM categories; SELECT 1;", "Multi-statement")]
     [InlineData("UPDATE orders SET status = 'paid' WHERE id = 1", "Only SELECT")]
     public void Analyze_NonEditableQueries_AreRejectedWithReason(string sql, string expectedReasonFragment)
     {

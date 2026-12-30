@@ -9,6 +9,17 @@ using System.Text;
 
 namespace DbSharper.ViewModels;
 
+public sealed partial class ResultSetOption(int index, string label, QueryResult result, IRelayCommand selectCommand) : ObservableObject
+{
+    public int Index { get; } = index;
+    public string Label { get; } = label;
+    public QueryResult Result { get; } = result;
+    public IRelayCommand SelectCommand { get; } = selectCommand;
+
+    [ObservableProperty]
+    public partial bool IsSelected { get; set; }
+}
+
 public partial class QueryTabViewModel(
     MainWindowViewModel host,
     string title,
@@ -76,6 +87,13 @@ public partial class QueryTabViewModel(
 
     [ObservableProperty]
     public partial QueryResult? Result { get; set; }
+
+    public ObservableCollection<ResultSetOption> ResultSets { get; } = [];
+
+    [ObservableProperty]
+    public partial ResultSetOption? SelectedResultSet { get; set; }
+
+    public bool HasMultipleResultSets => ResultSets.Count > 1;
 
     [ObservableProperty]
     public partial ExecutionPlanResult? PlanResult { get; set; }
@@ -275,14 +293,17 @@ public partial class QueryTabViewModel(
     [RelayCommand]
     private async Task ExecuteCurrentAsync()
     {
-        var sqlToRun = !string.IsNullOrWhiteSpace(SelectedSqlText)
-            ? SelectedSqlText
-            : SqlStatementSplitter.GetStatementAtCaret(SqlText, CaretOffset);
+        if (!string.IsNullOrWhiteSpace(SelectedSqlText))
+        {
+            await RunSqlAsync(SelectedSqlText, executeAsScript: true);
+            return;
+        }
 
+        var sqlToRun = SqlStatementSplitter.GetStatementAtCaret(SqlText, CaretOffset);
         if (string.IsNullOrWhiteSpace(sqlToRun))
             sqlToRun = SqlText;
 
-        await RunSqlStatementsAsync(sqlToRun, runAll: false);
+        await RunSqlAsync(sqlToRun, executeAsScript: false);
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteStatement))]
@@ -291,7 +312,7 @@ public partial class QueryTabViewModel(
         if (string.IsNullOrWhiteSpace(sql))
             return;
 
-        await RunSqlStatementsAsync(sql, runAll: false);
+        await RunSqlAsync(sql, executeAsScript: false);
     }
 
     private bool CanExecuteStatement(string? sql) => !IsRunning && !string.IsNullOrWhiteSpace(sql);
@@ -299,7 +320,7 @@ public partial class QueryTabViewModel(
     [RelayCommand]
     private async Task ExecuteAllAsync()
     {
-        await RunSqlStatementsAsync(SqlText, runAll: true);
+        await RunSqlAsync(SqlText, executeAsScript: true);
     }
 
     [RelayCommand]
@@ -430,7 +451,7 @@ public partial class QueryTabViewModel(
             if (IsBrowsingTable && !string.IsNullOrWhiteSpace(BrowseTable))
                 await LoadBrowsePageAsync();
             else if (!string.IsNullOrWhiteSpace(executedSql))
-                await RunSqlStatementsAsync(executedSql, runAll: false);
+                await RunSqlAsync(executedSql, executeAsScript: false);
         }
         catch (Exception ex)
         {
@@ -579,6 +600,7 @@ public partial class QueryTabViewModel(
         var cts = ResetCts();
         IsRunning = true;
         ClearStaging();
+        ClearResultSets();
         StatusSummary = $"Loading {BrowseTable}...";
 
         try
@@ -618,7 +640,48 @@ public partial class QueryTabViewModel(
         }
     }
 
-    private async Task RunSqlStatementsAsync(string rawSql, bool runAll)
+    private void ClearResultSets()
+    {
+        ResultSets.Clear();
+        SelectedResultSet = null;
+        OnPropertyChanged(nameof(HasMultipleResultSets));
+    }
+
+    private void SelectResultSet(ResultSetOption? option)
+    {
+        if (option is null)
+            return;
+
+        foreach (var item in ResultSets)
+            item.IsSelected = ReferenceEquals(item, option);
+
+        SelectedResultSet = option;
+        SortColumn = null;
+        SortColumnIndex = -1;
+        SortDescending = false;
+        Result = option.Result;
+    }
+
+    private void PopulateResultSets(IReadOnlyList<QueryResult> results)
+    {
+        ResultSets.Clear();
+        for (int i = 0; i < results.Count; i++)
+        {
+            var rs = results[i];
+            var suffix = rs.HasMoreRows ? "+" : string.Empty;
+            var noun = rs.Rows.Count == 1 && !rs.HasMoreRows ? "row" : "rows";
+            var label = $"Result {i + 1} ({rs.Rows.Count:N0}{suffix} {noun})";
+            ResultSetOption? option = null;
+            option = new ResultSetOption(i, label, rs, new RelayCommand(() => SelectResultSet(option)));
+            ResultSets.Add(option);
+        }
+
+        OnPropertyChanged(nameof(HasMultipleResultSets));
+        if (ResultSets.Count > 0)
+            SelectResultSet(ResultSets[0]);
+    }
+
+    private async Task RunSqlAsync(string rawSql, bool executeAsScript)
     {
         _host.FlushDirtyTabs();
 
@@ -631,15 +694,29 @@ public partial class QueryTabViewModel(
             return;
         }
 
-        var spans = SqlStatementSplitter.Split(rawSql);
-        var statements = spans.Select(s => s.Text).ToList();
-        if (statements.Count == 0)
-            return;
+        string sqlToExecute;
+        if (executeAsScript)
+        {
+            var prepared = SqlScriptPreprocessor.PrepareForServerExecution(rawSql, session.EffectiveEngine);
+            if (string.IsNullOrWhiteSpace(SqlDialectHelper.StripLeadingCommentsAndWhitespace(prepared)))
+                return;
 
-        if (!runAll && statements.Count > 1)
-            statements = [statements[0]];
+            sqlToExecute = rawSql;
+        }
+        else
+        {
+            var spans = SqlStatementSplitter.Split(rawSql);
+            if (spans.Count == 0)
+                return;
 
-        var safety = SqlSafetyAnalyzer.Evaluate(statements, profile.AccessMode);
+            sqlToExecute = spans[0].Text;
+        }
+
+        var statementsForSafety = SqlStatementSplitter.Split(sqlToExecute).Select(s => s.Text).ToList();
+        if (statementsForSafety.Count == 0)
+            statementsForSafety.Add(sqlToExecute);
+
+        var safety = SqlSafetyAnalyzer.Evaluate(statementsForSafety, profile.AccessMode);
         if (safety.IsBlocked)
         {
             AppendMessage($"BLOCKED [{profile.AccessMode}]: {safety.Reason}");
@@ -650,11 +727,10 @@ public partial class QueryTabViewModel(
 
         if (safety.RequiresConfirmation && _host.ConfirmDestructiveSqlAsync is not null)
         {
-            var preview = string.Join(";\n", statements);
             var confirmed = await _host.ConfirmDestructiveSqlAsync(
                 profile.Environment.ToString().ToUpperInvariant(),
                 safety.Reason,
-                preview);
+                sqlToExecute);
             if (!confirmed)
             {
                 StatusSummary = "Execution cancelled by user";
@@ -669,49 +745,49 @@ public partial class QueryTabViewModel(
         SortColumnIndex = -1;
         SortDescending = false;
         ClearStaging();
-        StatusSummary = "Executing query...";
+        ClearResultSets();
+        StatusSummary = executeAsScript ? "Executing script..." : "Executing query...";
 
         try
         {
-            QueryResult? lastResult = null;
+            var res = await session.ExecuteQueryAsync(sqlToExecute, RowLimit, cts.Token);
+            _host.RecordHistory(sqlToExecute, res);
+
             var msgSb = new StringBuilder();
-            bool schemaMightHaveChanged = false;
-
-            foreach (var stmt in statements)
+            if (res.IsSuccess)
             {
-                cts.Token.ThrowIfCancellationRequested();
-                var res = await session.ExecuteQueryAsync(stmt, RowLimit, cts.Token);
-                lastResult = res;
-
-                _host.RecordHistory(stmt, res);
-
-                if (res.IsSuccess)
+                if (res.ResultSets.Count > 1)
                 {
-                    var detail = res.Columns.Count > 0
-                        ? $"{res.Rows.Count:N0} row(s){(res.HasMoreRows ? " (limit reached)" : "")}"
-                        : $"{res.RowsAffected} row(s) affected";
-                    msgSb.AppendLine($"OK ({res.Elapsed.TotalMilliseconds:0.#} ms): {detail}");
+                    PopulateResultSets(res.ResultSets);
+                    long totalRows = 0;
+                    msgSb.AppendLine($"OK ({res.Elapsed.TotalMilliseconds:0.#} ms): {res.ResultSets.Count} result set(s)");
+                    for (int i = 0; i < res.ResultSets.Count; i++)
+                    {
+                        var rs = res.ResultSets[i];
+                        totalRows += rs.Rows.Count;
+                        msgSb.AppendLine($"  Result {i + 1}: {rs.Rows.Count:N0} row(s){(rs.HasMoreRows ? " (limit reached)" : "")}");
+                    }
+                    if (res.RowsAffected > 0)
+                        msgSb.AppendLine($"Total rows affected: {res.RowsAffected:N0}");
 
-                    var level = SqlSafetyAnalyzer.Classify(stmt);
-                    if (level == SqlDangerLevel.Destructive)
-                        schemaMightHaveChanged = true;
+                    ResultSubTabIndex = 0;
+                    StatusSummary = $"{res.ResultSets.Count} result sets ({totalRows:N0} rows) in {res.Elapsed.TotalMilliseconds:0.#} ms";
                 }
                 else
                 {
-                    msgSb.AppendLine($"ERROR ({res.Elapsed.TotalMilliseconds:0.#} ms): {res.ErrorMessage}");
-                    break;
+                    Result = res;
+                    var detail = res.Columns.Count > 0
+                        ? $"{res.Rows.Count:N0} row(s){(res.HasMoreRows ? " (limit reached)" : "")}"
+                        : $"{res.RowsAffected:N0} row(s) affected";
+                    msgSb.AppendLine($"OK ({res.Elapsed.TotalMilliseconds:0.#} ms): {detail}");
+
+                    ResultSubTabIndex = res.Columns.Count > 0 ? 0 : 2;
+                    StatusSummary = res.Columns.Count > 0
+                        ? $"{res.Rows.Count:N0} rows in {res.Elapsed.TotalMilliseconds:0.#} ms"
+                        : $"{res.RowsAffected:N0} rows affected in {res.Elapsed.TotalMilliseconds:0.#} ms";
                 }
-            }
 
-            MessagesText = msgSb.ToString().TrimEnd();
-            Result = lastResult;
-
-            if (lastResult is not null && lastResult.IsSuccess)
-            {
-                ResultSubTabIndex = lastResult.Columns.Count > 0 ? 0 : 2;
-                StatusSummary = lastResult.Columns.Count > 0
-                    ? $"{lastResult.Rows.Count:N0} rows in {lastResult.Elapsed.TotalMilliseconds:0.#} ms"
-                    : $"{lastResult.RowsAffected} rows affected in {lastResult.Elapsed.TotalMilliseconds:0.#} ms";
+                MessagesText = msgSb.ToString().TrimEnd();
                 _host.GlobalStatus = StatusSummary;
 
                 if (session.SupportsDatabaseSwitching
@@ -719,16 +795,38 @@ public partial class QueryTabViewModel(
                 {
                     await _host.SyncActiveDatabaseFromSessionAsync();
                 }
-                else if (schemaMightHaveChanged)
+                else if (SqlSafetyAnalyzer.MayModifySchema(sqlToExecute))
                 {
                     await _host.RefreshSchemaAsync();
                 }
             }
             else
             {
+                if (res.ResultSets.Count > 1)
+                {
+                    PopulateResultSets(res.ResultSets);
+                    msgSb.AppendLine($"Partial results returned before error ({res.ResultSets.Count} result set(s)):");
+                    for (int i = 0; i < res.ResultSets.Count; i++)
+                    {
+                        var rs = res.ResultSets[i];
+                        msgSb.AppendLine($"  Result {i + 1}: {rs.Rows.Count:N0} row(s){(rs.HasMoreRows ? " (limit reached)" : "")}");
+                    }
+                }
+                else if (res.ResultSets.Count == 1)
+                {
+                    Result = res.ResultSets[0];
+                    msgSb.AppendLine($"Partial result returned before error ({res.ResultSets[0].Rows.Count:N0} row(s)).");
+                }
+                else
+                {
+                    Result = res;
+                }
+
+                msgSb.AppendLine($"ERROR ({res.Elapsed.TotalMilliseconds:0.#} ms): {res.ErrorMessage}");
+                MessagesText = msgSb.ToString().TrimEnd();
                 ResultSubTabIndex = 2;
                 StatusSummary = "Query error";
-                _host.GlobalStatus = lastResult?.ErrorMessage ?? "Query error";
+                _host.GlobalStatus = res.ErrorMessage ?? "Query error";
             }
         }
         catch (OperationCanceledException)
@@ -1032,6 +1130,7 @@ public partial class QueryTabViewModel(
         }
 
         IsGeneratingJson = false;
+        ClearResultSets();
         Result = null;
         PlanResult = null;
         JsonResultText = string.Empty;

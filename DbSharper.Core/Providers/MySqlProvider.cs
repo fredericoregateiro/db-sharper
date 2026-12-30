@@ -29,7 +29,8 @@ public sealed class MySqlProvider(DatabaseEngine engine = DatabaseEngine.MySql) 
             ConnectionTimeout = 15,
             DefaultCommandTimeout = 60,
             GuidFormat = MySqlGuidFormat.None,
-            AllowZeroDateTime = true
+            AllowZeroDateTime = true,
+            AllowUserVariables = true
         };
 
         if (!string.IsNullOrWhiteSpace(profile.AdditionalParameters))
@@ -681,13 +682,17 @@ internal sealed class MySqlSession : IDatabaseSession
     public async Task<QueryResult> ExecuteQueryAsync(string sql, int maxRows = 500, CancellationToken ct = default)
     {
         await EnsureOpenAsync(ct).ConfigureAwait(false);
-        var analysis = SqlEditableTargetAnalyzer.Analyze(sql);
+        var serverSql = SqlScriptPreprocessor.PrepareForServerExecution(sql, EffectiveEngine);
+        if (string.IsNullOrWhiteSpace(SqlDialectHelper.StripLeadingCommentsAndWhitespace(serverSql)))
+            return new QueryResult { ExecutedSql = sql };
+
+        var analysis = SqlEditableTargetAnalyzer.Analyze(serverSql);
         EditableTableMetadata metadata = analysis.IsCandidate && !string.IsNullOrWhiteSpace(analysis.Table)
             ? await ResolveEditableMetadataAsync(analysis.Schema, analysis.Table, analysis, ct).ConfigureAwait(false)
             : new EditableTableMetadata { ReadOnlyReason = analysis.ReadOnlyReason };
 
         await using var cmd = _connection.CreateCommand();
-        cmd.CommandText = sql;
+        cmd.CommandText = serverSql;
         var result = await DbReaderHelper.ReadResultAsync(cmd, sql, maxRows, ct, metadata).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(_connection.Database)
@@ -696,7 +701,7 @@ internal sealed class MySqlSession : IDatabaseSession
             CurrentDatabase = _connection.Database;
             _metadataCache.Clear();
         }
-        else if (result.IsSuccess && SqlSafetyAnalyzer.Classify(sql) == SqlDangerLevel.Destructive)
+        else if (result.IsSuccess && SqlSafetyAnalyzer.MayModifySchema(serverSql))
         {
             _metadataCache.Clear();
         }

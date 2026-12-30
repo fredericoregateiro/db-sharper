@@ -267,4 +267,81 @@ public sealed class SqliteProviderTests : IDisposable
         Assert.Contains("CREATE TRIGGER trg_orders_after_insert", triggerDdl, StringComparison.OrdinalIgnoreCase);
         Assert.EndsWith(";", triggerDdl);
     }
+
+    [Fact]
+    public async Task ExecuteQuery_MultiStatementScript_ReturnsAllResultSetsExecutesTrailingStatementsAndCountsAffectedRows()
+    {
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        const string script = """
+            CREATE TEMP TABLE batch_demo (id INTEGER PRIMARY KEY, label TEXT);
+            INSERT INTO batch_demo VALUES (1, 'a'), (2, 'b');
+            INSERT INTO batch_demo VALUES (3, 'c');
+            SELECT COUNT(*) AS cnt FROM batch_demo;
+            SELECT id, label FROM batch_demo ORDER BY id;
+            DROP TABLE batch_demo;
+            """;
+
+        var res = await session.ExecuteQueryAsync(script);
+
+        Assert.True(res.IsSuccess, res.ErrorMessage);
+        Assert.Equal(2, res.ResultSets.Count);
+        Assert.False(res.IsEditable);
+        Assert.Equal(3, res.RowsAffected);
+
+        var first = res.ResultSets[0];
+        Assert.False(first.IsEditable);
+        Assert.Equal("cnt", first.Columns[0].Name);
+        Assert.Equal(3L, Convert.ToInt64(Assert.Single(first.Rows)[0]));
+
+        var second = res.ResultSets[1];
+        Assert.False(second.IsEditable);
+        Assert.Equal(3, second.Rows.Count);
+        Assert.Equal("a", second.Rows[0][1]);
+        Assert.Equal("c", second.Rows[2][1]);
+
+        // Trailing DROP TABLE must have executed after both SELECT statements.
+        var tempCheck = await session.ExecuteQueryAsync(
+            "SELECT COUNT(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'batch_demo';");
+        Assert.True(tempCheck.IsSuccess);
+        Assert.Equal(0L, Convert.ToInt64(tempCheck.Rows[0][0]));
+    }
+
+    [Fact]
+    public async Task ExecuteQuery_MultiStatementScriptErrorAfterSelect_PreservesPartialResults()
+    {
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        var res = await session.ExecuteQueryAsync("SELECT 1 AS a; SELECT * FROM missing_table_xyz;");
+
+        Assert.False(res.IsSuccess);
+        Assert.Contains("missing_table_xyz", res.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var partial = Assert.Single(res.ResultSets);
+        Assert.False(partial.IsEditable);
+        Assert.Equal(1L, Convert.ToInt64(Assert.Single(partial.Rows)[0]));
+    }
+
+    [Fact]
+    public async Task ExecuteQuery_MultiStatementScriptWithDdlAfterSelect_InvalidatesMetadataCache()
+    {
+        DemoDatabaseCreator.CreateSampleDatabase(_dbPath);
+        var profile = new ConnectionProfile { Engine = DatabaseEngine.Sqlite, FilePath = _dbPath };
+        await using var session = await DatabaseProviderFactory.Create(DatabaseEngine.Sqlite).OpenSessionAsync(profile, null);
+
+        await session.LoadSchemaAsync();
+
+        var scriptRes = await session.ExecuteQueryAsync("""
+            SELECT COUNT(*) FROM categories;
+            CREATE TABLE multi_cache_test (id INTEGER PRIMARY KEY, label TEXT);
+            ALTER TABLE multi_cache_test ADD COLUMN extra TEXT;
+            """);
+        Assert.True(scriptRes.IsSuccess, scriptRes.ErrorMessage);
+
+        var check = await session.ExecuteQueryAsync("SELECT id, label, extra FROM multi_cache_test;");
+        Assert.True(check.IsSuccess, check.ErrorMessage);
+        Assert.True(check.IsEditable);
+        Assert.False(check.Columns[2].IsReadOnly);
+    }
 }

@@ -12,13 +12,10 @@
         x:DataType="vm:MainWindowViewModel"
         Title="db-sharper"
         Icon="/Assets/app-icon.ico"
-        Width="1360"
-        Height="860"
-        MinWidth="960"
-        MinHeight="600"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaTitleBarHeightHint="40"
         WindowDecorations="Full"
+        WindowState="Maximized"
         chrome:WindowDrawnDecorations.TitleBarDecorations="None"
         DragDrop.AllowDrop="True"
         Background="{DynamicResource AppBgBrush}"
@@ -1097,7 +1094,7 @@
                                         Content="▶▶ Run All"
                                         Command="{Binding ExecuteAllCommand}"
                                         IsEnabled="{Binding !IsRunning}"
-                                        ToolTip.Tip="Execute all statements (Ctrl+Shift+Enter)" />
+                                        ToolTip.Tip="Execute entire SQL script (Ctrl+Shift+Enter)" />
                                 <Button Classes="toolbar-btn"
                                         Content="Explain"
                                         Command="{Binding ExplainCommand}"
@@ -1272,6 +1269,28 @@
                                                         Command="{Binding ShowJsonResultViewCommand}"
                                                         ToolTip.Tip="View results as formatted JSON" />
                                             </StackPanel>
+
+                                            <ScrollViewer Grid.Column="1"
+                                                          Margin="10,0"
+                                                          HorizontalScrollBarVisibility="Auto"
+                                                          VerticalScrollBarVisibility="Disabled"
+                                                          IsVisible="{Binding HasMultipleResultSets}">
+                                                <ItemsControl ItemsSource="{Binding ResultSets}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:ResultSetOption">
+                                                            <Button Classes="result-view-btn"
+                                                                    Classes.active="{Binding IsSelected}"
+                                                                    Content="{Binding Label}"
+                                                                    Command="{Binding SelectCommand}" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
 
                                             <StackPanel Grid.Column="2"
                                                         Orientation="Horizontal"

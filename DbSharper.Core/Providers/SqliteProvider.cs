@@ -324,7 +324,7 @@ internal sealed class SqliteSession : IDatabaseSession
         await using var cmd = _connection.CreateCommand();
         cmd.CommandText = sql;
         var result = await DbReaderHelper.ReadResultAsync(cmd, sql, maxRows, ct, metadata).ConfigureAwait(false);
-        if (result.IsSuccess && SqlSafetyAnalyzer.Classify(sql) == SqlDangerLevel.Destructive)
+        if (result.IsSuccess && SqlSafetyAnalyzer.MayModifySchema(sql))
             _metadataCache.Clear();
         return result;
     }

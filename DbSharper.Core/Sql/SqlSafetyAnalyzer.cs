@@ -85,6 +85,15 @@ public static partial class SqlSafetyAnalyzer
         }
     }
 
+    public static bool MayModifySchema(string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+            return false;
+
+        var masked = MaskLiteralsAndComments(sql);
+        return SchemaModifyKeywordRegex().IsMatch(masked);
+    }
+
     public static SafetyCheckResult Evaluate(IEnumerable<string> statements, AccessMode mode)
     {
         SqlDangerLevel highest = SqlDangerLevel.SafeRead;
@@ -223,4 +232,7 @@ public static partial class SqlSafetyAnalyzer
 
     [GeneratedRegex(@"\b(DROP|TRUNCATE|ALTER)\b", RegexOptions.IgnoreCase)]
     private static partial Regex DestructiveKeywordRegex();
+
+    [GeneratedRegex(@"\b(CREATE|ALTER|DROP|RENAME|TRUNCATE)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SchemaModifyKeywordRegex();
 }

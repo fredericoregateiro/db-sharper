@@ -84,6 +84,9 @@ public static class SqlEditableTargetAnalyzer
         while (tokens.Count > 0 && tokens[^1].IsSymbol(";"))
             tokens.RemoveAt(tokens.Count - 1);
 
+        if (tokens.Any(t => t.IsSymbol(";")))
+            return NonEditable("Multi-statement scripts are read-only.");
+
         if (tokens.Count == 0 || !tokens[0].IsWord("SELECT"))
             return NonEditable("Only SELECT queries can be edited.");
 
@@ -157,8 +160,6 @@ public static class SqlEditableTargetAnalyzer
                 return NonEditable("Set-operation queries are read-only.");
             if (tok.IsWord("WINDOW"))
                 return NonEditable("Windowed queries are read-only.");
-            if (tok.IsSymbol(";"))
-                break;
         }
 
         var projSlices = SplitTopLevelComma(tokens, projStart, fromIndex);

@@ -119,11 +119,13 @@ public sealed class MariaDbSupportTests
         var defaultCs = new MySqlConnectionStringBuilder(MySqlProvider.BuildConnectionString(profile, "pw"));
         Assert.Equal(MySqlGuidFormat.None, defaultCs.GuidFormat);
         Assert.True(defaultCs.AllowZeroDateTime);
+        Assert.True(defaultCs.AllowUserVariables);
 
-        profile.AdditionalParameters = "GuidFormat=Char36;AllowZeroDateTime=false";
+        profile.AdditionalParameters = "GuidFormat=Char36;AllowZeroDateTime=false;AllowUserVariables=false";
         var overriddenCs = new MySqlConnectionStringBuilder(MySqlProvider.BuildConnectionString(profile, "pw"));
         Assert.Equal(MySqlGuidFormat.Char36, overriddenCs.GuidFormat);
         Assert.False(overriddenCs.AllowZeroDateTime);
+        Assert.False(overriddenCs.AllowUserVariables);
     }
 
     [Fact]

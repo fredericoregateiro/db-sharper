@@ -27,6 +27,7 @@ public sealed class QueryResult
     public int Offset { get; init; }
     public string? ErrorMessage { get; init; }
     public string? ReadOnlyReason { get; init; }
+    public List<QueryResult> ResultSets { get; init; } = [];
 
     public bool IsSuccess => string.IsNullOrEmpty(ErrorMessage);
     public bool IsEditable =>

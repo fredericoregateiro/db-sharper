@@ -50,4 +50,16 @@ public sealed class SqlSafetyAnalyzerTests
         Assert.False(fullDestructive.IsBlocked);
         Assert.False(fullDestructive.RequiresConfirmation);
     }
+
+    [Theory]
+    [InlineData("BEGIN NOT ATOMIC CREATE TABLE t (id INT); END;", true)]
+    [InlineData("SELECT 1; DROP TEMPORARY TABLE tmp_x;", true)]
+    [InlineData("DO $$ BEGIN ALTER TABLE t ADD COLUMN x INT; END $$;", true)]
+    [InlineData("SELECT 'CREATE TABLE t (id INT)' FROM t;", false)]
+    [InlineData("-- DROP TABLE users\nSELECT * FROM users;", false)]
+    [InlineData("SET @modo = 'PREVER'; SELECT 1;", false)]
+    public void MayModifySchema_DetectsDdlOutsideLiteralsAndComments(string sql, bool expected)
+    {
+        Assert.Equal(expected, SqlSafetyAnalyzer.MayModifySchema(sql));
+    }
 }
